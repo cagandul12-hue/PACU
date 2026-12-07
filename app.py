@@ -216,10 +216,16 @@ box-shadow:0 10px 22px rgba(15,87,183,.28)}
 .sec-head{display:flex;align-items:baseline;gap:12px;margin:18px 0 10px;flex-wrap:wrap}
 .sec-head h3{margin:0;color:var(--head);font-size:19px;font-weight:900;letter-spacing:-.3px}
 .sec-head span{color:var(--gray);font-size:13px}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn){flex-wrap:nowrap!important;align-items:center;gap:12px}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]{min-width:0!important}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:first-child{flex:1 1 auto!important;width:auto!important}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:last-child{flex:0 0 46px!important;width:46px!important}
 .st-key-add_product_btn{display:flex;justify-content:flex-end}
-.st-key-add_product_btn button{width:54px;height:54px;min-height:54px;border-radius:16px;padding:0;
-font-size:34px;font-weight:600;line-height:1;box-shadow:0 8px 20px rgba(10,47,115,.35)}
-.st-key-add_product_btn button p{font-size:34px;line-height:1;margin:0}
+.st-key-add_product_btn button{width:46px;height:46px;min-height:46px;border-radius:14px;padding:0;
+box-shadow:0 8px 18px rgba(10,47,115,.30);transition:transform .15s,box-shadow .15s}
+.st-key-add_product_btn button:hover{transform:translateY(-2px);box-shadow:0 12px 24px rgba(10,47,115,.38)}
+.st-key-add_product_btn button p{font-size:30px;line-height:1;margin:0;font-weight:500}
+.st-key-reset_order button{white-space:nowrap;padding:.3rem .8rem;font-size:12.5px;min-height:0}
 .panel{background:var(--card);border:1px solid var(--bd);border-radius:20px;box-shadow:0 10px 26px rgba(15,23,42,.06);padding:18px}
 .note{color:var(--gray);font-size:13px;line-height:1.55;background:var(--notebg);border:1px solid var(--notebd);
 border-radius:14px;padding:12px 15px;margin:6px 0 12px}
@@ -243,17 +249,18 @@ background:rgba(0,85,184,.08);transform:rotate(20deg)}
 .gcard .big{font-size:28px;font-weight:900;color:var(--head);letter-spacing:-.5px}
 .gcard .sub{color:var(--gray);font-size:12px;margin:2px 0 10px;line-height:1.5}
 .cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
-.ptc{background:var(--card);border:1px solid var(--bd);border-top:5px solid var(--line);border-radius:20px;padding:16px 18px;
+.ptc{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:20px 20px 18px;
 box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;transition:transform .15s}
+.ptc:before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:var(--line)}
 .ptc:hover{transform:translateY(-2px)}
-.ptc.green{border-top-color:var(--green)}.ptc.orange{border-top-color:var(--orange)}.ptc.red{border-top-color:var(--red)}
+.ptc.green:before{background:var(--green)}.ptc.orange:before{background:var(--orange)}.ptc.red:before{background:var(--red)}
 .ptc .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .ptc .label{color:var(--head);font-weight:900;font-size:14px;letter-spacing:.3px}
 .chip{background:var(--light-blue);color:var(--head);border:1px solid var(--chipbd);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:800;white-space:nowrap}
-.ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:6px 0 2px;letter-spacing:-.6px}
+.ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:8px 0 2px;letter-spacing:-.6px}
 .ptc .main span{font-size:16px;color:var(--gray);font-weight:700}
-.ptc .hint{color:var(--gray);font-size:12px;margin-bottom:10px}
-.meta{display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap}
+.ptc .hint{color:var(--gray);font-size:12px;margin-bottom:14px}
+.meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
 .podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:14px;align-items:end;margin:6px 0 16px}
@@ -839,7 +846,7 @@ with tab_sum:
             st.rerun()
     except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
         md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in order)}</div>')
-    h1, h2 = st.columns([4, 1])
+    h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
     h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
     if h2.button("↺ Reset urutan", key="reset_order"):
         state["productOrder"] = list(PRODUCT_KEYS)

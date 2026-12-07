@@ -16,9 +16,11 @@ _SORTABLE_JS = '/*! Sortable 1.15.2 - MIT | git://github.com/SortableJS/Sortable
 _HTML = r"""<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
-#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:8px 3px 14px}
+#probe{position:absolute;width:0;height:0;visibility:hidden;background:var(--card,#fff)}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:12px 3px 14px}
 @media (max-width:760px){#grid{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:480px){#grid{grid-template-columns:1fr}}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
@@ -35,7 +37,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
 .sortable-drag .ptc{animation:wiggle .28s ease-in-out infinite alternate}
 @keyframes wiggle{from{transform:rotate(-1.2deg) scale(1.04)}to{transform:rotate(1.2deg) scale(1.04)}}
 </style>
-<div id="appcss"></div>
+<div id="appcss"></div><div id="probe"></div>
 </head><body>
 <div id="grid"></div>
 <script>__SORTABLE__</script>
@@ -46,6 +48,12 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
   function send(type, data) {
     window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), '*');
   }
+  function syncScheme() {  // samakan color-scheme iframe dengan tema aplikasi agar latar tetap transparan
+    var m = (getComputedStyle(document.getElementById('probe')).backgroundColor || '').match(/\d+/g);
+    if (!m) return;
+    var lum = (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255;
+    document.documentElement.style.colorScheme = lum < 0.5 ? 'dark' : 'light';
+  }
   function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
   function onEnd(evt) {
     if (evt.oldIndex === evt.newIndex) return;
@@ -55,7 +63,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     setTimeout(setHeight, 50);
   }
   function render(args) {
-    if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; }
+    if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; syncScheme(); }
     var cards = args.cards || [];
     cardMap = {};
     cards.forEach(function (c) { cardMap[c.key] = c.html; });
