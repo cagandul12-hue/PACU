@@ -564,57 +564,65 @@ def cb_restore_product(key: str) -> None:
     flash(f"↩️ Produk {core._BASE_LABELS.get(key, key)} dipulihkan.")
 
 
-@st.dialog("Tambah Produk")
-def add_product_dialog(n: int) -> None:
-    state = load_state()
-    st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
-               "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
-               "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
-    with st.form(f"add_product_form_{n}", border=False):  # semua isian dikirim bersamaan saat tombol ditekan
-        a1, a2 = st.columns([2, 1])
-        p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
-        p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"])
-        b1, b2 = st.columns(2)
-        p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
-        p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g")
-        c1, c2 = st.columns(2)
-        ok = c1.form_submit_button("Tambah Produk", type="primary")
-        cancel = c2.form_submit_button("Batal")
-    if cancel:
-        st.rerun()
-    if ok:
-        name = " ".join((p_name or "").split())
-        tgt = core.parse_amount(p_target)
-        if not name:
-            st.warning("Nama produk wajib diisi.")
-        elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
-            st.warning(f"Produk “{name}” sudah ada.")
-        elif tgt <= 0:
-            st.warning("Target cabang harus lebih dari 0 (contoh: 74 atau 500.000.000).")
-        else:
-            key = "cp_" + core.uid()[3:11]
-            state["customProducts"].append({"key": key, "name": name,
-                                            "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
-                                            "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
-            state["productTargets"][key] = tgt
-            state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
-            try:
-                commit(state)
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"Gagal menyimpan produk: {exc}")
-                return
-            flash(f"✅ Produk {name} ditambahkan.")
+def render_add_panel(state: dict) -> None:
+    """Panel tambah produk (inline, diproses di skrip utama agar simpan & tampil kartu pasti berjalan)."""
+    with st.container(border=True):
+        st.markdown("**➕ Tambah Produk Baru**")
+        st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
+                   "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
+                   "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
+        with st.form("add_product_form", clear_on_submit=False, border=False):
+            a1, a2 = st.columns([2, 1])
+            p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
+            p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"])
+            b1, b2 = st.columns(2)
+            p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
+            p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g")
+            c1, c2, _ = st.columns([1.2, 1, 3])
+            ok = c1.form_submit_button("Tambah Produk", type="primary")
+            cancel = c2.form_submit_button("Batal")
+        if cancel:
+            st.session_state["show_add"] = False
             st.rerun()
-
-    if state["removedProducts"]:
-        st.divider()
-        st.markdown("**Produk bawaan yang dihapus** (bisa dipulihkan)")
-        for rk in state["removedProducts"]:
-            r1, r2 = st.columns([3, 1])
-            r1.write(core._BASE_LABELS[rk])
-            if r2.button("↩️ Pulihkan", key=f"restore_{rk}_{n}"):
-                cb_restore_product(rk)
+        if ok:
+            name = " ".join((p_name or "").split())
+            tgt = core.parse_amount(p_target)
+            if not name:
+                st.warning("Nama produk wajib diisi.")
+            elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
+                st.warning(f"Produk “{name}” sudah ada.")
+            elif tgt <= 0:
+                st.warning("Target cabang harus lebih dari 0 (contoh: 74 atau 500.000.000).")
+            else:
+                key = "cp_" + core.uid()[3:11]
+                state["customProducts"].append({"key": key, "name": name,
+                                                "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
+                                                "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
+                state["productTargets"][key] = tgt
+                state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
+                try:
+                    commit(state)
+                    saved = load_state()  # baca ulang untuk memastikan benar-benar tersimpan
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"Gagal menyimpan produk: {exc}")
+                    return
+                if not any(c["key"] == key for c in saved["customProducts"]):
+                    st.error("Produk terkirim tetapi tidak terbaca kembali dari penyimpanan. "
+                             "Cek kotak “🔧 Cek koneksi penyimpanan” di bagian bawah halaman.")
+                    return
+                st.session_state["show_add"] = False
+                flash(f"✅ Produk {name} ditambahkan.")
                 st.rerun()
+
+        if state["removedProducts"]:
+            st.divider()
+            st.markdown("**Produk bawaan yang dihapus** (bisa dipulihkan)")
+            for rk in state["removedProducts"]:
+                r1, r2 = st.columns([3, 1])
+                r1.write(core._BASE_LABELS[rk])
+                if r2.button("↩️ Pulihkan", key=f"restore_{rk}"):
+                    cb_restore_product(rk)
+                    st.rerun()
 
 
 def cb_focus_employee() -> None:
@@ -810,8 +818,9 @@ with tab_sum:
     with hd1:
         section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
     if hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
-        ss["_ap_n"] = ss["_ap_n"] + 1 if "_ap_n" in ss else 1  # form tambah produk selalu mulai kosong
-        add_product_dialog(ss["_ap_n"])
+        ss["show_add"] = not ss.get("show_add", False)
+    if ss.get("show_add"):
+        render_add_panel(state)
     totals = core.product_realization(records)
 
     def product_card(key: str, tools: bool = True) -> str:
