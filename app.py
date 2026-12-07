@@ -216,6 +216,10 @@ box-shadow:0 10px 22px rgba(15,87,183,.28)}
 .sec-head{display:flex;align-items:baseline;gap:12px;margin:18px 0 10px;flex-wrap:wrap}
 .sec-head h3{margin:0;color:var(--head);font-size:19px;font-weight:900;letter-spacing:-.3px}
 .sec-head span{color:var(--gray);font-size:13px}
+.st-key-add_product_btn{display:flex;justify-content:flex-end}
+.st-key-add_product_btn button{width:54px;height:54px;min-height:54px;border-radius:16px;padding:0;
+font-size:34px;font-weight:600;line-height:1;box-shadow:0 8px 20px rgba(10,47,115,.35)}
+.st-key-add_product_btn button p{font-size:34px;line-height:1;margin:0}
 .panel{background:var(--card);border:1px solid var(--bd);border-radius:20px;box-shadow:0 10px 26px rgba(15,23,42,.06);padding:18px}
 .note{color:var(--gray);font-size:13px;line-height:1.55;background:var(--notebg);border:1px solid var(--notebd);
 border-radius:14px;padding:12px 15px;margin:6px 0 12px}
@@ -455,35 +459,6 @@ def cb_save_record() -> None:
     flash(f"✅ Tersimpan: {emp['name']} · {fmt_num(core.point_of(rec))} poin")
 
 
-def cb_update_target(key: str) -> None:
-    val = st.session_state.get(f"tgt_{key}")
-    state = load_state()
-    if not val or val <= 0:
-        st.session_state[f"tgt_{key}"] = int(state["productTargets"][key])
-        flash("⚠️ Target cabang tidak boleh 0 atau kosong (minimal 1).")
-        return
-    state["productTargets"][key] = int(val)
-    commit(state)
-    flash(f"✅ Target {PRODUCT_LABELS[key]} diperbarui menjadi {int(val)}.")
-
-
-def cb_update_product(key: str) -> None:
-    ss = st.session_state
-    state = load_state()
-    item = next((c for c in state["customProducts"] if c["key"] == key), None)
-    if not item:
-        flash("⚠️ Produk tidak ditemukan.")
-        return
-    name = " ".join((ss.get(f"cp_n_{key}") or "").split())
-    taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k != key}
-    if not name or name.casefold() in taken:
-        flash("⚠️ Nama produk kosong atau sudah dipakai produk lain.")
-        return
-    item["name"] = name
-    commit(state)
-    flash(f"✅ Produk {name} diperbarui.")
-
-
 def set_product_weight(state: dict, key: str, w) -> bool:
     """Atur bobot poin produk apa pun (bawaan atau tambahan) pada `state`. False bila produk tidak ada."""
     w = core.num(w)
@@ -499,27 +474,6 @@ def set_product_weight(state: dict, key: str, w) -> bool:
     else:
         return False
     return True
-
-
-def cb_update_weight(key: str) -> None:
-    state = load_state()
-    if core.num(st.session_state.get(f"wgt_{key}")) < 0:
-        flash("⚠️ Bobot tidak boleh negatif.")
-        return
-    if not set_product_weight(state, key, st.session_state.get(f"wgt_{key}")):
-        flash("⚠️ Produk tidak ditemukan.")
-        return
-    commit(state)
-    flash(f"✅ Bobot {PRODUCT_LABELS.get(key, key)} diubah menjadi {fmt_num(st.session_state.get(f'wgt_{key}'))}.")
-
-
-def cb_reset_weights() -> None:
-    state = load_state()
-    state["productWeights"] = {}
-    commit(state)
-    for k, base in core._BASE_POINTS.items():
-        st.session_state[f"wgt_{k}"] = float(base)
-    flash("↺ Bobot produk bawaan dikembalikan ke nilai awal.")
 
 
 @st.dialog("Hapus Produk")
@@ -597,6 +551,51 @@ def cb_restore_product(key: str) -> None:
     state["removedProducts"] = [k for k in state["removedProducts"] if k != key]
     commit(state)
     flash(f"↩️ Produk {core._BASE_LABELS.get(key, key)} dipulihkan.")
+
+
+@st.dialog("Tambah Produk")
+def add_product_dialog(n: int) -> None:
+    state = load_state()
+    st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
+               "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
+               "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
+    a1, a2 = st.columns([2, 1])
+    p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)", key=f"ap_n_{n}")
+    p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"], key=f"ap_u_{n}")
+    b1, b2 = st.columns(2)
+    p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key=f"ap_t_{n}")
+    p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key=f"ap_w_{n}")
+    c1, c2 = st.columns(2)
+    if c1.button("Tambah Produk", type="primary", key=f"ap_ok_{n}"):
+        name = " ".join((p_name or "").split())
+        tgt = core.parse_amount(p_target)
+        if not name:
+            st.warning("Nama produk wajib diisi.")
+        elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
+            st.warning(f"Produk “{name}” sudah ada.")
+        elif tgt <= 0:
+            st.warning("Target cabang harus lebih dari 0.")
+        else:
+            key = "cp_" + core.uid()[3:11]
+            state["customProducts"].append({"key": key, "name": name,
+                                            "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
+                                            "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
+            state["productTargets"][key] = tgt
+            commit(state)
+            flash(f"✅ Produk {name} ditambahkan.")
+            st.rerun()
+    if c2.button("Batal", key=f"ap_no_{n}"):
+        st.rerun()
+
+    if state["removedProducts"]:
+        st.divider()
+        st.markdown("**Produk bawaan yang dihapus** (bisa dipulihkan)")
+        for rk in state["removedProducts"]:
+            r1, r2 = st.columns([3, 1])
+            r1.write(core._BASE_LABELS[rk])
+            if r2.button("↩️ Pulihkan", key=f"restore_{rk}_{n}"):
+                cb_restore_product(rk)
+                st.rerun()
 
 
 def cb_focus_employee() -> None:
@@ -788,7 +787,12 @@ with tab_sum:
         </div>"""
     md(f'<div class="cards4">{cards}</div>')
 
-    section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
+    hd1, hd2 = st.columns([12, 1], vertical_alignment="center")
+    with hd1:
+        section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
+    if hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
+        ss["_ap_n"] = ss["_ap_n"] + 1 if "_ap_n" in ss else 1  # form tambah produk selalu mulai kosong
+        add_product_dialog(ss["_ap_n"])
     totals = core.product_realization(records)
 
     def product_card(key: str, tools: bool = True) -> str:
@@ -841,81 +845,6 @@ with tab_sum:
         state["productOrder"] = list(PRODUCT_KEYS)
         commit(state)
         st.rerun()
-
-    with st.expander("⚙️ Ubah Target Cabang per Produk"):
-        md("""<div class="note">Target cabang wajib lebih dari 0 dan tersimpan otomatis begitu angka diubah.
-        Bobot poin tiap produk diatur di panel “Ubah Bobot Poin per Produk”.</div>""")
-        for i in range(0, len(PRODUCT_KEYS), 3):
-            cols = st.columns(3)
-            for col, key in zip(cols, PRODUCT_KEYS[i:i + 3]):
-                product_input(col, key, f"{core.product_label(key)} (bobot {fmt_num(PRODUCT_POINTS[key])})",
-                              min_value=1, value=int(core.num(targets.get(key))),
-                              key=f"tgt_{key}", on_change=cb_update_target, args=(key,))
-
-    with st.expander("⚖️ Ubah Bobot Poin per Produk"):
-        md("""<div class="note">Bobot poin = poin karyawan untuk <b>setiap 1 satuan</b> produk (contoh: Livin’ bobot 1,
-        MTB bobot 5). Bobot boleh desimal (mis. 0,5) atau 0 bila tidak menambah poin. Tersimpan otomatis begitu
-        angka diubah. <b>Perhatian:</b> poin dihitung ulang dari seluruh data, jadi mengubah bobot juga mengubah
-        poin dan achievement data lama (semua periode).</div>""")
-        for i in range(0, len(PRODUCT_KEYS), 3):
-            cols = st.columns(3)
-            for col, key in zip(cols, PRODUCT_KEYS[i:i + 3]):
-                col.number_input(core.product_label(key), min_value=0.0, step=0.5, format="%g",
-                                 value=float(PRODUCT_POINTS[key]), key=f"wgt_{key}",
-                                 on_change=cb_update_weight, args=(key,))
-        st.button("↺ Kembalikan bobot bawaan", key="reset_weights", on_click=cb_reset_weights,
-                  help="Hanya untuk 9 produk bawaan; bobot produk tambahan tidak diubah.")
-
-    with st.expander("➕ Kelola Produk (tambah produk baru, mis. Fee Based Income)"):
-        md("""<div class="note">Produk baru langsung muncul di <b>Input Harian</b>, kartu target, leaderboard, dan laporan,
-        sama seperti produk lain. Untuk produk <b>Rupiah</b> (mis. FBI), isi nominal rupiah saat input harian dan
-        target cabang dalam rupiah. <b>Bobot poin</b> = poin karyawan per 1 satuan; isi <b>0</b> bila tidak
-        menambah poin (umumnya untuk produk Rupiah).</div>""")
-        with st.form("add_product", clear_on_submit=True):
-            a1, a2 = st.columns([2, 1])
-            p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
-            p_unit = a2.selectbox("Satuan", ["Rupiah (Rp)", "Jumlah"])
-            b1, b2, b3 = st.columns([1.3, 1, 1])
-            p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
-            p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0)
-            b3.markdown(spacer(), unsafe_allow_html=True)
-            p_submit = b3.form_submit_button("➕ Tambah Produk", type="primary")
-        if p_submit:
-            name = " ".join((p_name or "").split())
-            tgt = core.parse_amount(p_target)
-            if not name:
-                st.warning("Nama produk wajib diisi.")
-            elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
-                st.warning(f"Produk “{name}” sudah ada.")
-            elif tgt <= 0:
-                st.warning("Target cabang harus lebih dari 0.")
-            else:
-                key = "cp_" + core.uid()[3:11]
-                state["customProducts"].append({"key": key, "name": name,
-                                                "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
-                                                "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
-                state["productTargets"][key] = tgt
-                commit(state)
-                flash(f"✅ Produk {name} ditambahkan. Target diubah lewat panel “Ubah Target Cabang per Produk”.")
-                st.rerun()
-
-        for c in state["customProducts"]:
-            key = c["key"]
-            with st.container(border=True):
-                k1, k3, k4 = st.columns([2.4, 0.9, 0.9])
-                k1.text_input(f"Nama ({'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'}) · bobot diatur di panel Bobot Poin",
-                              value=c["name"], key=f"cp_n_{key}")
-                k3.markdown(spacer(), unsafe_allow_html=True)
-                k3.button("💾 Simpan", key=f"cp_save_{key}", on_click=cb_update_product, args=(key,))
-                k4.markdown(spacer(), unsafe_allow_html=True)
-                if k4.button("🗑️ Hapus", key=f"cp_del_{key}"):
-                    delete_product_dialog(key)
-
-        for rk in state["removedProducts"]:
-            with st.container(border=True):
-                r1, r2 = st.columns([3, 1])
-                r1.markdown(f"**{core._BASE_LABELS[rk]}** · produk bawaan yang dihapus")
-                r2.button("↩️ Pulihkan", key=f"restore_{rk}", on_click=cb_restore_product, args=(rk,))
 
 # ----------------------------------------------------------------------------
 # Tab Input Harian
