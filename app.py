@@ -213,7 +213,7 @@ box-shadow:0 10px 22px rgba(15,87,183,.28)}
 .stTabs [data-baseweb="tab-highlight"],.stTabs [data-baseweb="tab-border"]{display:none}
 
 /* section heading */
-.sec-head{display:flex;align-items:baseline;gap:12px;margin:18px 0 10px;flex-wrap:wrap}
+.sec-head{display:flex;align-items:baseline;gap:12px;margin:22px 0 12px;flex-wrap:wrap}
 .sec-head h3{margin:0;color:var(--head);font-size:19px;font-weight:900;letter-spacing:-.3px}
 .sec-head span{color:var(--gray);font-size:13px}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn){flex-wrap:nowrap!important;align-items:center;gap:12px}
@@ -226,12 +226,12 @@ box-shadow:0 8px 18px rgba(10,47,115,.30);transition:transform .15s,box-shadow .
 .st-key-add_product_btn button:hover{transform:translateY(-2px);box-shadow:0 12px 24px rgba(10,47,115,.38)}
 .st-key-add_product_btn button p{font-size:30px;line-height:1;margin:0;font-weight:500}
 .st-key-reset_order button{white-space:nowrap;padding:.3rem .8rem;font-size:12.5px;min-height:0}
-.panel{background:var(--card);border:1px solid var(--bd);border-radius:20px;box-shadow:0 10px 26px rgba(15,23,42,.06);padding:18px}
+.panel{background:var(--card);border:1px solid var(--bd);border-radius:20px;box-shadow:0 10px 26px rgba(15,23,42,.06);padding:18px;margin-bottom:18px}
 .note{color:var(--gray);font-size:13px;line-height:1.55;background:var(--notebg);border:1px solid var(--notebd);
-border-radius:14px;padding:12px 15px;margin:6px 0 12px}
+border-radius:14px;padding:12px 15px;margin:6px 0 18px}
 
 /* KPI */
-.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:12px 0 6px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:12px 0 20px}
 .kpi{background:var(--card);border:1px solid var(--bd);box-shadow:0 10px 24px rgba(15,23,42,.06);border-radius:20px;
 padding:16px 18px;position:relative;overflow:hidden;transition:transform .15s}
 .kpi:hover{transform:translateY(-2px)}
@@ -243,7 +243,7 @@ background:rgba(0,85,184,.08);transform:rotate(20deg)}
 .kpi .acc{width:34px;height:4px;background:var(--yellow);border-radius:8px;margin-top:8px}
 
 /* group & product cards */
-.cards4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.cards4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:8px}
 .gcard{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:16px 18px;box-shadow:0 10px 24px rgba(15,23,42,.05)}
 .gcard .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
 .gcard .big{font-size:28px;font-weight:900;color:var(--head);letter-spacing:-.5px}
@@ -263,7 +263,7 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
-.podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:14px;align-items:end;margin:6px 0 16px}
+.podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:14px;align-items:end;margin:6px 0 20px}
 .pod{background:var(--card);border:1px solid var(--bd);border-radius:22px;padding:16px 16px 18px;text-align:center;
 box-shadow:0 10px 24px rgba(15,23,42,.06)}
 .pod.p1{background:var(--p1bg);border-color:#ffe08a;padding-top:22px;padding-bottom:24px}
@@ -273,7 +273,7 @@ box-shadow:0 10px 24px rgba(15,23,42,.06)}
 .pod .pts{color:var(--gray);font-size:12px;margin-top:2px}
 
 /* tabel */
-.table-wrap{overflow:auto;border-radius:16px;border:1px solid var(--line);margin:6px 0 12px;background:var(--card)}
+.table-wrap{overflow:auto;border-radius:16px;border:1px solid var(--line);margin:6px 0 18px;background:var(--card)}
 table{width:100%;border-collapse:collapse;background:var(--card)}
 th{background:var(--thbg);color:var(--th);text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;
 padding:12px 14px;border-bottom:1px solid var(--bd);white-space:nowrap;font-weight:800;position:sticky;top:0}
@@ -292,10 +292,14 @@ color:var(--head);border:1px solid var(--chipbd);white-space:nowrap}
 .status.red{background:var(--rbg);color:var(--red)}
 .bar{height:9px;width:100%;min-width:80px;background:var(--barbg);border-radius:999px;overflow:hidden}
 .bar>span{display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--green));border-radius:999px}
-.empty{text-align:center;color:var(--gray);padding:26px;background:var(--soft);border-radius:16px;border:1px dashed var(--line);line-height:1.6}
-.preview{background:var(--prevbg);border:1px solid var(--chipbd);border-radius:14px;padding:12px 16px;color:var(--head);font-weight:800}
+.empty{text-align:center;color:var(--gray);padding:26px;background:var(--soft);border-radius:16px;border:1px dashed var(--line);line-height:1.6;margin:6px 0 18px}
+.preview{background:var(--prevbg);border:1px solid var(--chipbd);border-radius:14px;padding:12px 16px;color:var(--head);font-weight:800;margin:6px 0 18px}
 .ctx .name{color:var(--head);font-weight:900;font-size:17px}
 .ctx .big{font-size:30px;font-weight:900;color:var(--head);letter-spacing:-.5px;margin:6px 0}
+
+/* jarak antar elemen */
+[data-testid="stVerticalBlock"]{gap:1rem}
+[data-testid="stHorizontalBlock"]{row-gap:.9rem}
 
 /* widget */
 label,.stWidgetLabel p{color:var(--head)!important;font-weight:700!important;font-size:12.5px!important}
@@ -1006,7 +1010,7 @@ with tab_det:
     if not recs:
         md('<div class="empty">Belum ada detail input untuk filter ini.</div>')
     else:
-        md(f'<div class="small" style="margin:4px 0 6px">{len(recs)} input · klik satu baris untuk '
+        md(f'<div class="small" style="margin:6px 0 10px">{len(recs)} input · klik satu baris untuk '
            f'mengedit atau menghapus</div>')
         import pandas as pd
 
@@ -1030,7 +1034,7 @@ with tab_det:
             pass
         if rows_sel and rows_sel[0] < len(recs):
             sel = recs[rows_sel[0]]
-            md(f'<div class="panel" style="padding:12px 16px;margin:8px 0">Dipilih: <b>{esc(sel["employeeName"])}</b> · '
+            md(f'<div class="panel" style="padding:12px 16px;margin:8px 0 16px">Dipilih: <b>{esc(sel["employeeName"])}</b> · '
                f'{esc(sel["date"])} · {fmt_num(core.point_of(sel))} poin</div>')
             b1, b2, _ = st.columns([1, 1, 4])
             if b1.button("✏️ Edit", type="primary"):
