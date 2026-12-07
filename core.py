@@ -255,6 +255,8 @@ def aggregate_by_employee(employees, records, include_empty=False):
         rows[emp["name"]] = _blank_row(emp["name"], emp.get("group", ""))
     for r in records:
         name = r.get("employeeName", "")
+        if not name:  # input tanpa karyawan: dihitung di realisasi produk, tidak masuk rekap/leaderboard karyawan
+            continue
         if name not in rows:
             rows[name] = _blank_row(name, r.get("group", ""))
         row = rows[name]
@@ -367,7 +369,7 @@ def detail_rows(records, start, end):
             v = num(r.get(k))
             if not v:
                 continue
-            rows.append([r.get("date", ""), r.get("employeeName", ""), "", product_label(k),
+            rows.append([r.get("date", ""), r.get("employeeName") or "Tanpa karyawan", "", product_label(k),
                          "Daily Acquisition", v, r.get("remarks", ""), "", ""])
     return rows
 

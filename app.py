@@ -438,36 +438,50 @@ def _init_form(state: dict) -> None:
     ss = st.session_state
     ss["f_date"] = core.today_local()
     _reset_numbers()
-    if state["employees"]:
-        ss["f_emp"] = state["employees"][0]["id"]
-        ss["f_group"] = state["employees"][0]["group"]
+    ss["f_emp"] = None  # default: belum memilih karyawan (boleh dikosongkan)
+    ss["f_group"] = GROUPS[0]
+    ss["_confirm_noemp"] = False
+
+
+def emp_label(name) -> str:
+    """Nama karyawan untuk tampilan; input tanpa karyawan diberi label khusus."""
+    return name or "Tanpa karyawan"
 
 
 def cb_employee_changed() -> None:
     state = load_state()
+    st.session_state["_confirm_noemp"] = False
     emp = next((e for e in state["employees"] if e["id"] == st.session_state.get("f_emp")), None)
     if emp:
         st.session_state["f_group"] = emp["group"]
 
 
-def cb_save_record() -> None:
+def cb_cancel_noemp() -> None:
+    st.session_state["_confirm_noemp"] = False
+
+
+def cb_save_record(force_no_emp: bool = False) -> None:
     ss = st.session_state
+    ss["_confirm_noemp"] = False
     state = load_state()
     emp = next((e for e in state["employees"] if e["id"] == ss.get("f_emp")), None)
-    if not emp or not ss.get("f_date"):
-        flash("⚠️ Pilih karyawan dan tanggal terlebih dahulu.")
+    if not ss.get("f_date"):
+        flash("⚠️ Pilih tanggal terlebih dahulu.")
         return
-    rec = {"id": core.uid(), "date": ss["f_date"].isoformat(), "employeeName": emp["name"],
-           "group": ss["f_group"], "remarks": (ss.get("f_remarks") or "").strip()}
+    rec = {"id": core.uid(), "date": ss["f_date"].isoformat(), "employeeName": emp["name"] if emp else "",
+           "group": ss.get("f_group") or GROUPS[0], "remarks": (ss.get("f_remarks") or "").strip()}
     for k in PRODUCT_KEYS:
         rec[k] = int(ss.get(f"f_{k}") or 0)
     if not any(rec[k] for k in PRODUCT_KEYS):
         flash("⚠️ Isi minimal satu produk (jumlah lebih dari 0).")
         return
+    if not emp and not force_no_emp:
+        ss["_confirm_noemp"] = True  # minta konfirmasi: memang tanpa karyawan?
+        return
     state["records"].append(rec)
     commit(state)
     _reset_numbers()  # tanggal & karyawan dipertahankan agar input berikutnya cepat
-    flash(f"✅ Tersimpan: {emp['name']} · {fmt_num(core.point_of(rec))} poin")
+    flash(f"✅ Tersimpan: {emp_label(rec['employeeName'])} · {fmt_num(core.point_of(rec))} poin")
 
 
 def set_product_weight(state: dict, key: str, w) -> bool:
@@ -655,12 +669,13 @@ def edit_dialog(rid: str) -> None:
     if not rec:
         st.warning("Data tidak ditemukan.")
         return
-    names = [e["name"] for e in state["employees"]]
+    names = [""] + [e["name"] for e in state["employees"]]
     if rec["employeeName"] not in names:
         names.append(rec["employeeName"])
     c1, c2, c3 = st.columns([1, 1.6, 1])
     d = c1.date_input("Tanggal", value=date.fromisoformat(rec["date"]), format="DD/MM/YYYY", key=f"ed_d_{rid}")
-    name = c2.selectbox("Karyawan", names, index=names.index(rec["employeeName"]), key=f"ed_n_{rid}")
+    name = c2.selectbox("Karyawan", names, index=names.index(rec["employeeName"]), key=f"ed_n_{rid}",
+                        format_func=emp_label)
     group = c3.selectbox("Group Target", GROUPS,
                          index=GROUPS.index(rec["group"]) if rec.get("group") in GROUPS else 0,
                          format_func=lambda g: f"{g} · Target {TARGETS[g]}", key=f"ed_g_{rid}")
@@ -691,7 +706,7 @@ def delete_record_dialog(rid: str) -> None:
     if not rec:
         st.warning("Data tidak ditemukan.")
         return
-    st.write(f"Hapus input **{rec['employeeName']}** tanggal **{rec['date']}** "
+    st.write(f"Hapus input **{emp_label(rec['employeeName'])}** tanggal **{rec['date']}** "
              f"({fmt_num(core.point_of(rec))} poin)? Tindakan ini tidak dapat dibatalkan.")
     b1, b2 = st.columns(2)
     if b1.button("Ya, hapus", type="primary", key=f"del_ok_{rid}"):
@@ -738,9 +753,10 @@ emp_names = [e["name"] for e in employees]
 ss = st.session_state
 if "f_date" not in ss:
     _init_form(state)
-if employees and ss.get("f_emp") not in emp_by_id:
-    ss["f_emp"] = employees[0]["id"]
-    ss["f_group"] = employees[0]["group"]
+if ss.get("f_emp") is not None and ss.get("f_emp") not in emp_by_id:
+    ss["f_emp"] = None  # karyawan yang dipilih sudah dihapus -> kosongkan
+if ss.get("f_group") not in GROUPS:
+    ss["f_group"] = GROUPS[0]
 
 if "_flash" in ss:
     st.toast(ss.pop("_flash"))
@@ -878,49 +894,58 @@ with tab_sum:
 # Tab Input Harian
 # ----------------------------------------------------------------------------
 with tab_in:
-    section("Input Daily Acquisition", "Tanggal dan karyawan dipertahankan setelah simpan agar input berikutnya cepat")
-    if not employees:
-        md('<div class="empty">Belum ada karyawan.<br>Tambahkan karyawan terlebih dahulu di tab <b>👥 Karyawan</b>.</div>')
-    else:
-        left, right = st.columns([1.8, 1])
-        with left:
-            c1, c2, c3 = st.columns([1, 1.6, 1])
-            c1.date_input("Tanggal", key="f_date", format="DD/MM/YYYY")
-            c2.selectbox("Karyawan", options=list(emp_by_id), key="f_emp",
-                         format_func=lambda i: f"{emp_by_id[i]['name']} · {emp_by_id[i]['group']}",
-                         on_change=cb_employee_changed)
-            c3.selectbox("Group Target", options=GROUPS, key="f_group",
-                         format_func=lambda g: f"{g} · Target {TARGETS[g]}")
-            pcols = st.columns(3)
-            for i, key in enumerate(PRODUCT_KEYS):
-                product_input(pcols[i % 3], key, f"{core.product_label(key)} (×{fmt_num(PRODUCT_POINTS[key])})",
-                              key=f"f_{key}")
-            st.text_input("Remark / Status", key="f_remarks",
-                          placeholder="Contoh: pending dokumen / follow-up ulang")
-            draft = {k_: int(ss.get(f"f_{k_}") or 0) for k_ in PRODUCT_KEYS}
-            p_draft = core.point_of(draft)
-            md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
-               f'{fmt_pct(core.achievement_rate(p_draft, ss.get("f_group", "")))} dari target group</div>')
-            st.button("💾 Simpan Input", type="primary", on_click=cb_save_record)
-        with right:
-            cur = emp_by_id.get(ss.get("f_emp"))
-            prog = core.employee_progress(employees, records, cur["name"]) if cur else None
-            if prog:
-                md(f"""
-                <div class="panel ctx">
-                  <div class="small">Capaian saat ini · {esc(period_label)}</div>
-                  <div class="name">{esc(prog['employeeName'])}</div>
-                  <div class="big">{fmt_pct(prog['rate'])}</div>
-                  <div class="small" style="margin-bottom:8px">{fmt_num(prog['point'])} dari {prog['target']} poin
-                    · {prog['count']} input</div>
-                  {bar(prog['rate'])}
-                  <div style="margin-top:10px">{status_pill(prog['rate'], core.status_text(prog['rate']))}</div>
-                </div>""")
-            section("Input Terbaru")
-            recent = list(reversed(all_records[-5:]))
-            table(["Tanggal", "Nama", "Poin"],
-                  [[esc(r["date"]), esc(r["employeeName"]), f"<b>{fmt_num(core.point_of(r))}</b>"] for r in recent],
-                  "Belum ada input.", 280)
+    section("Input Daily Acquisition", "Karyawan boleh dikosongkan. Tanggal dan karyawan dipertahankan setelah simpan agar input berikutnya cepat")
+    left, right = st.columns([1.8, 1])
+    with left:
+        c1, c2, c3 = st.columns([1, 1.6, 1])
+        c1.date_input("Tanggal", key="f_date", format="DD/MM/YYYY")
+        c2.selectbox("Karyawan (opsional)", options=list(emp_by_id), key="f_emp", index=None,
+                     placeholder="Pilih karyawan (boleh dikosongkan)",
+                     format_func=lambda i: f"{emp_by_id[i]['name']} · {emp_by_id[i]['group']}",
+                     on_change=cb_employee_changed)
+        c3.selectbox("Group Target", options=GROUPS, key="f_group",
+                     format_func=lambda g: f"{g} · Target {TARGETS[g]}")
+        pcols = st.columns(3)
+        for i, key in enumerate(PRODUCT_KEYS):
+            product_input(pcols[i % 3], key, f"{core.product_label(key)} (×{fmt_num(PRODUCT_POINTS[key])})",
+                          key=f"f_{key}")
+        st.text_input("Remark / Status", key="f_remarks",
+                      placeholder="Contoh: pending dokumen / follow-up ulang")
+        draft = {k_: int(ss.get(f"f_{k_}") or 0) for k_ in PRODUCT_KEYS}
+        p_draft = core.point_of(draft)
+        md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
+           f'{fmt_pct(core.achievement_rate(p_draft, ss.get("f_group", "")))} dari target group</div>')
+        st.button("💾 Simpan Input", type="primary", on_click=cb_save_record)
+        if ss.get("_confirm_noemp"):
+            md('''<div class="note" style="border-color:var(--orange)"><b>Karyawan belum dipilih.</b>
+            Input ini akan tersimpan <b>tanpa karyawan</b>: dihitung di realisasi produk, tetapi tidak masuk
+            leaderboard maupun capaian karyawan. Lanjutkan?</div>''')
+            q1, q2, _ = st.columns([1.6, 1, 2.4])
+            q1.button("✅ Ya, simpan tanpa karyawan", type="primary", key="noemp_ok",
+                      on_click=cb_save_record, kwargs={"force_no_emp": True})
+            q2.button("Batal", key="noemp_cancel", on_click=cb_cancel_noemp)
+    with right:
+        cur = emp_by_id.get(ss.get("f_emp"))
+        prog = core.employee_progress(employees, records, cur["name"]) if cur else None
+        if not cur:
+            md('<div class="empty">Karyawan belum dipilih.<br>Input tetap bisa disimpan tanpa karyawan '
+               '(setelah konfirmasi).</div>')
+        if prog:
+            md(f"""
+            <div class="panel ctx">
+              <div class="small">Capaian saat ini · {esc(period_label)}</div>
+              <div class="name">{esc(prog['employeeName'])}</div>
+              <div class="big">{fmt_pct(prog['rate'])}</div>
+              <div class="small" style="margin-bottom:8px">{fmt_num(prog['point'])} dari {prog['target']} poin
+                · {prog['count']} input</div>
+              {bar(prog['rate'])}
+              <div style="margin-top:10px">{status_pill(prog['rate'], core.status_text(prog['rate']))}</div>
+            </div>""")
+        section("Input Terbaru")
+        recent = list(reversed(all_records[-5:]))
+        table(["Tanggal", "Nama", "Poin"],
+              [[esc(r["date"]), esc(emp_label(r["employeeName"])), f"<b>{fmt_num(core.point_of(r))}</b>"] for r in recent],
+              "Belum ada input.", 280)
 
 # ----------------------------------------------------------------------------
 # Tab Leaderboard
@@ -1022,7 +1047,7 @@ with tab_det:
     d_sort = g3.selectbox("Urutkan Tanggal", ["Terbaru ke Terlama", "Terlama ke Terbaru"], key="d_sort")
     recs = core.filter_records(records, group=None if d_group == "Semua Group" else d_group,
                                employee=None if d_emp == "Semua Karyawan" else d_emp)
-    recs = sorted(recs, key=lambda r: (r["date"], r["employeeName"]), reverse=(d_sort == "Terbaru ke Terlama"))
+    recs = sorted(recs, key=lambda r: (r["date"], r["employeeName"] or ""), reverse=(d_sort == "Terbaru ke Terlama"))
 
     if not recs:
         md('<div class="empty">Belum ada detail input untuk filter ini.</div>')
@@ -1032,7 +1057,7 @@ with tab_det:
         import pandas as pd
 
         df = pd.DataFrame([{
-            "Tanggal": r["date"], "Nama": r["employeeName"], "Group": r.get("group", ""),
+            "Tanggal": r["date"], "Nama": emp_label(r["employeeName"]), "Group": r.get("group", ""),
             **{core.product_label(key): int(core.num(r.get(key))) for key in PRODUCT_KEYS},
             "Base Point": core.point_of(r),
             "Achievement (%)": round(core.achievement_rate(core.point_of(r), r.get("group", "")), 1),
@@ -1051,7 +1076,7 @@ with tab_det:
             pass
         if rows_sel and rows_sel[0] < len(recs):
             sel = recs[rows_sel[0]]
-            md(f'<div class="panel" style="padding:12px 16px;margin:8px 0 16px">Dipilih: <b>{esc(sel["employeeName"])}</b> · '
+            md(f'<div class="panel" style="padding:12px 16px;margin:8px 0 16px">Dipilih: <b>{esc(emp_label(sel["employeeName"]))}</b> · '
                f'{esc(sel["date"])} · {fmt_num(core.point_of(sel))} poin</div>')
             b1, b2, _ = st.columns([1, 1, 4])
             if b1.button("✏️ Edit", type="primary"):
