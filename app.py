@@ -570,14 +570,19 @@ def add_product_dialog(n: int) -> None:
     st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
                "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
                "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
-    a1, a2 = st.columns([2, 1])
-    p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)", key=f"ap_n_{n}")
-    p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"], key=f"ap_u_{n}")
-    b1, b2 = st.columns(2)
-    p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key=f"ap_t_{n}")
-    p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key=f"ap_w_{n}")
-    c1, c2 = st.columns(2)
-    if c1.button("Tambah Produk", type="primary", key=f"ap_ok_{n}"):
+    with st.form(f"add_product_form_{n}", border=False):  # semua isian dikirim bersamaan saat tombol ditekan
+        a1, a2 = st.columns([2, 1])
+        p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
+        p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"])
+        b1, b2 = st.columns(2)
+        p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
+        p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g")
+        c1, c2 = st.columns(2)
+        ok = c1.form_submit_button("Tambah Produk", type="primary")
+        cancel = c2.form_submit_button("Batal")
+    if cancel:
+        st.rerun()
+    if ok:
         name = " ".join((p_name or "").split())
         tgt = core.parse_amount(p_target)
         if not name:
@@ -585,18 +590,21 @@ def add_product_dialog(n: int) -> None:
         elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
             st.warning(f"Produk “{name}” sudah ada.")
         elif tgt <= 0:
-            st.warning("Target cabang harus lebih dari 0.")
+            st.warning("Target cabang harus lebih dari 0 (contoh: 74 atau 500.000.000).")
         else:
             key = "cp_" + core.uid()[3:11]
             state["customProducts"].append({"key": key, "name": name,
                                             "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
                                             "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
             state["productTargets"][key] = tgt
-            commit(state)
+            state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
+            try:
+                commit(state)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Gagal menyimpan produk: {exc}")
+                return
             flash(f"✅ Produk {name} ditambahkan.")
             st.rerun()
-    if c2.button("Batal", key=f"ap_no_{n}"):
-        st.rerun()
 
     if state["removedProducts"]:
         st.divider()
