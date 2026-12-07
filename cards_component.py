@@ -24,6 +24,12 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .item .ptc{height:100%;box-sizing:border-box}
 .item:active{cursor:grabbing}
+.tools{display:flex;gap:6px;flex:none}
+.tool-btn{width:28px;height:28px;border-radius:9px;border:1px solid var(--bd);background:var(--soft);color:var(--head);
+cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:opacity .12s,background .12s,color .12s}
+.tool-btn:hover,.tool-btn:focus-visible{opacity:1;background:var(--light-blue);outline:none}
+.tool-btn.danger:hover,.tool-btn.danger:focus-visible{background:var(--rbg);color:var(--red)}
+.tool-btn svg{width:15px;height:15px;pointer-events:none}
 .sortable-ghost{opacity:.35}
 .sortable-chosen .ptc{transform:scale(1.03);box-shadow:0 18px 38px rgba(0,0,0,.28)!important}
 .sortable-drag .ptc{animation:wiggle .28s ease-in-out infinite alternate}
@@ -63,11 +69,22 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden}
     if (!sortable) {
       sortable = Sortable.create(grid, {
         animation: 200, delay: 230, delayOnTouchOnly: true, touchStartThreshold: 6,
+        filter: '.tool-btn', preventOnFilter: false,
         ghostClass: 'sortable-ghost', chosenClass: 'sortable-chosen', dragClass: 'sortable-drag', onEnd: onEnd
       });
     }
     setTimeout(setHeight, 30);
   }
+  grid.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('.tool-btn') : null;
+    if (!btn) return;
+    var item = btn.closest('.item');
+    if (!item) return;
+    send('streamlit:setComponentValue', {
+      value: {action: btn.getAttribute('data-act'), key: item.getAttribute('data-key'), n: Date.now()},
+      dataType: 'json'
+    });
+  });
   window.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'streamlit:render') render(e.data.args || {});
   });
@@ -93,6 +110,7 @@ def _component():
 
 
 def sortable_cards(cards: list[dict], css: str, key: str):
-    """cards = [{"key": "livin", "html": "<div class='ptc'>…</div>"}, …]. Mengembalikan
-    {"order": [...], "n": <penanda unik>} setelah pengguna menggeser kartu, selain itu None."""
+    """cards = [{"key": "livin", "html": "<div class='ptc'>…</div>"}, …]. Mengembalikan, sesuai aksi terakhir:
+    {"order": [...], "n": …} (kartu digeser) atau {"action": "edit"|"delete", "key": …, "n": …}
+    (tombol pada kartu diklik; HTML kartu memuat tombol dengan class tool-btn dan atribut data-act). Belum ada aksi: None."""
     return _component()(cards=cards, css=css, key=key, default=None)

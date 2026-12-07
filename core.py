@@ -52,13 +52,16 @@ _BASE_LABELS = dict(PRODUCT_LABELS)
 PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 
 
-def apply_catalog(custom_products, weight_overrides=None) -> None:
-    PRODUCT_POINTS.clear(); PRODUCT_POINTS.update(_BASE_POINTS)
-    for k, w in (weight_overrides or {}).items():  # bobot poin produk bawaan yang diubah pengguna
-        if k in _BASE_POINTS:
-            PRODUCT_POINTS[k] = w
-    PRODUCT_LABELS.clear(); PRODUCT_LABELS.update(_BASE_LABELS)
-    PRODUCT_UNITS.clear(); PRODUCT_UNITS.update({k: "jumlah" for k in _BASE_POINTS})
+def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None) -> None:
+    """Susun ulang katalog: produk bawaan (dengan bobot/nama yang diubah, minus yang dihapus) + produk tambahan."""
+    removed = set(removed or [])
+    PRODUCT_POINTS.clear(); PRODUCT_LABELS.clear(); PRODUCT_UNITS.clear()
+    for k, base_w in _BASE_POINTS.items():
+        if k in removed:
+            continue
+        PRODUCT_POINTS[k] = (weight_overrides or {}).get(k, base_w)
+        PRODUCT_LABELS[k] = (name_overrides or {}).get(k, _BASE_LABELS[k])
+        PRODUCT_UNITS[k] = "jumlah"
     for c in custom_products or []:
         PRODUCT_POINTS[c["key"]] = c["weight"]
         PRODUCT_LABELS[c["key"]] = c["name"]
@@ -494,10 +497,25 @@ def normalize_state(data: dict | None) -> dict:
         w = int(w) if w % 1 == 0 else round(w, 2)
         if w != base:
             weights[k] = w
-    apply_catalog(customs, weights)
+    removed = []  # produk bawaan yang dihapus pengguna (bisa dipulihkan)
+    raw_r = data.get("removedProducts")
+    raw_r = list(raw_r.values()) if isinstance(raw_r, dict) else raw_r
+    for k in (raw_r if isinstance(raw_r, list) else []):
+        if k in _BASE_POINTS and k not in removed:
+            removed.append(k)
+    if len(removed) >= len(_BASE_POINTS) and not customs:
+        removed = removed[:-1]  # minimal harus ada satu produk
+    names, used = {}, {c["name"].casefold() for c in customs}
+    raw_n = data.get("productNames") if isinstance(data.get("productNames"), dict) else {}
+    for k, base in _BASE_LABELS.items():
+        nm = _clean_name(raw_n.get(k))
+        if nm and nm != base and nm.casefold() not in used:
+            names[k] = nm
+            used.add(nm.casefold())
+    apply_catalog(customs, weights, names, removed)
 
     targets = dict(DEFAULT_PRODUCT_TARGETS)
-    for k in PRODUCT_KEYS:
+    for k in list(PRODUCT_KEYS) + removed:
         v = num(raw.get(k)) or num(legacy.get(k))
         if v > 0:
             targets[k] = int(v) if v % 1 == 0 else v
@@ -517,7 +535,8 @@ def normalize_state(data: dict | None) -> dict:
             order.append(k)
     order += [k for k in PRODUCT_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
     return {"employees": employees, "records": records, "productTargets": targets,
-            "customProducts": customs, "productWeights": weights, "productOrder": order,
+            "customProducts": customs, "productWeights": weights, "productNames": names,
+            "removedProducts": removed, "productOrder": order,
             "lastUpdate": data.get("lastUpdate")}
 
 
@@ -585,6 +604,8 @@ class FirebaseStore:
             "customProducts": state.get("customProducts") or None,
             "productOrder": state.get("productOrder") or None,
             "productWeights": state.get("productWeights") or None,
+            "productNames": state.get("productNames") or None,
+            "removedProducts": state.get("removedProducts") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)

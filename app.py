@@ -33,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v10"
+APP_VERSION = "2026-12-08-v11"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -396,6 +396,16 @@ st.markdown(CSS + theme_css, unsafe_allow_html=True)
 # Callback & dialog
 # ----------------------------------------------------------------------------
 
+ICON_EDIT = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+             'stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>')
+ICON_TRASH = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+              'stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'
+              '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>')
+TOOLS_HTML = ('<div class="tools"><button type="button" class="tool-btn" data-act="edit" title="Edit produk" '
+              f'aria-label="Edit produk">{ICON_EDIT}</button><button type="button" class="tool-btn danger" '
+              f'data-act="delete" title="Hapus produk" aria-label="Hapus produk">{ICON_TRASH}</button></div>')
+
+
 def product_input(col, product_key: str, label: str, **kw):
     """number_input yang menyesuaikan satuan: Rupiah memakai langkah besar."""
     step = 1_000_000 if core.is_rupiah(product_key) else 1
@@ -474,13 +484,9 @@ def cb_update_product(key: str) -> None:
     flash(f"✅ Produk {name} diperbarui.")
 
 
-def cb_update_weight(key: str) -> None:
-    ss = st.session_state
-    state = load_state()
-    w = core.num(ss.get(f"wgt_{key}"))
-    if w < 0:
-        flash("⚠️ Bobot tidak boleh negatif.")
-        return
+def set_product_weight(state: dict, key: str, w) -> bool:
+    """Atur bobot poin produk apa pun (bawaan atau tambahan) pada `state`. False bila produk tidak ada."""
+    w = core.num(w)
     w = int(w) if w % 1 == 0 else round(w, 2)
     item = next((c for c in state["customProducts"] if c["key"] == key), None)
     if item:
@@ -491,10 +497,20 @@ def cb_update_weight(key: str) -> None:
         else:
             state["productWeights"][key] = w
     else:
+        return False
+    return True
+
+
+def cb_update_weight(key: str) -> None:
+    state = load_state()
+    if core.num(st.session_state.get(f"wgt_{key}")) < 0:
+        flash("⚠️ Bobot tidak boleh negatif.")
+        return
+    if not set_product_weight(state, key, st.session_state.get(f"wgt_{key}")):
         flash("⚠️ Produk tidak ditemukan.")
         return
     commit(state)
-    flash(f"✅ Bobot {PRODUCT_LABELS.get(key, key)} diubah menjadi {fmt_num(w)}.")
+    flash(f"✅ Bobot {PRODUCT_LABELS.get(key, key)} diubah menjadi {fmt_num(st.session_state.get(f'wgt_{key}'))}.")
 
 
 def cb_reset_weights() -> None:
@@ -509,21 +525,78 @@ def cb_reset_weights() -> None:
 @st.dialog("Hapus Produk")
 def delete_product_dialog(key: str) -> None:
     state = load_state()
-    item = next((c for c in state["customProducts"] if c["key"] == key), None)
-    if not item:
+    if key not in PRODUCT_KEYS:
         st.warning("Produk tidak ditemukan.")
         return
-    st.write(f"Hapus produk **{item['name']}**? Produk ini hilang dari input, kartu, dan laporan. "
-             "Data input lama untuk produk ini ikut tidak ditampilkan lagi.")
+    if len(PRODUCT_KEYS) <= 1:
+        st.warning("Minimal harus ada satu produk, jadi produk ini tidak bisa dihapus.")
+        return
+    name = PRODUCT_LABELS[key]
+    custom = any(c["key"] == key for c in state["customProducts"])
+    st.write(f"Hapus produk **{name}**? Produk ini hilang dari input, kartu, dan laporan, dan poin karyawan "
+             "dihitung ulang tanpa produk ini. Data input lamanya tidak dihapus dari database.")
+    if not custom:
+        st.caption("Produk bawaan bisa dipulihkan lewat panel “Kelola Produk”.")
     b1, b2 = st.columns(2)
     if b1.button("Ya, hapus", type="primary", key=f"pdel_ok_{key}"):
-        state["customProducts"] = [c for c in state["customProducts"] if c["key"] != key]
-        state["productTargets"].pop(key, None)
+        if custom:
+            state["customProducts"] = [c for c in state["customProducts"] if c["key"] != key]
+            state["productTargets"].pop(key, None)
+        else:
+            state["removedProducts"].append(key)
         commit(state)
-        flash(f"🗑️ Produk {item['name']} dihapus.")
+        flash(f"🗑️ Produk {name} dihapus.")
         st.rerun()
     if b2.button("Batal", key=f"pdel_no_{key}"):
         st.rerun()
+
+
+@st.dialog("Edit Produk")
+def edit_product_dialog(key: str) -> None:
+    state = load_state()
+    if key not in PRODUCT_KEYS:
+        st.warning("Produk tidak ditemukan.")
+        return
+    rupiah = core.is_rupiah(key)
+    name = st.text_input("Nama produk", value=PRODUCT_LABELS[key], key=f"ep_n_{key}")
+    c1, c2 = st.columns(2)
+    weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
+                             value=float(PRODUCT_POINTS[key]), key=f"ep_w_{key}")
+    target = c2.number_input("Target cabang" + (" (Rp)" if rupiah else ""), min_value=1,
+                             step=1_000_000 if rupiah else 1,
+                             value=max(1, int(core.num(state["productTargets"].get(key)))), key=f"ep_t_{key}")
+    st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bobot = poin karyawan per 1 satuan "
+               "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama.")
+    b1, b2 = st.columns(2)
+    if b1.button("Simpan", type="primary", key=f"ep_ok_{key}"):
+        nm = " ".join((name or "").split())
+        taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k != key}
+        if not nm:
+            st.warning("Nama produk wajib diisi.")
+        elif nm.casefold() in taken:
+            st.warning(f"Nama “{nm}” sudah dipakai produk lain.")
+        else:
+            item = next((c for c in state["customProducts"] if c["key"] == key), None)
+            if item:
+                item["name"] = nm
+            elif nm == core._BASE_LABELS[key]:
+                state["productNames"].pop(key, None)
+            else:
+                state["productNames"][key] = nm
+            set_product_weight(state, key, weight)
+            state["productTargets"][key] = int(target)
+            commit(state)
+            flash(f"✅ Produk {nm} diperbarui.")
+            st.rerun()
+    if b2.button("Batal", key=f"ep_no_{key}"):
+        st.rerun()
+
+
+def cb_restore_product(key: str) -> None:
+    state = load_state()
+    state["removedProducts"] = [k for k in state["removedProducts"] if k != key]
+    commit(state)
+    flash(f"↩️ Produk {core._BASE_LABELS.get(key, key)} dipulihkan.")
 
 
 def cb_focus_employee() -> None:
@@ -718,7 +791,7 @@ with tab_sum:
     section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
     totals = core.product_realization(records)
 
-    def product_card(key: str) -> str:
+    def product_card(key: str, tools: bool = True) -> str:
         target = core.num(targets.get(key))
         real = totals[key]
         rate = core.product_achievement(real, target)
@@ -727,20 +800,26 @@ with tab_sum:
         chip = ("Rupiah · " if core.is_rupiah(key) else "") + f"Bobot {fmt_num(PRODUCT_POINTS[key])}"
         return f"""
         <div class="ptc {core.status_class(rate)}">
-          <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>
-            <div class="chip">{chip}</div></div>
+          <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>{TOOLS_HTML if tools else ""}</div>
           <div class="main">{esc(core.fmt_value(key, real))} <span>/ {esc(core.fmt_value(key, target))}</span></div>
           <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
-          <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}</div>
+          <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}
+            <span class="chip" style="margin-left:auto">{chip}</span></div>
           {bar(rate)}
         </div>"""
 
-    def apply_card_drop(drop) -> bool:
-        """Simpan urutan baru bila kartu baru saja digeser. True = urutan berubah & tersimpan."""
-        if not isinstance(drop, dict) or drop.get("n") == ss.get("_drop_n"):
+    def apply_card_drop(ev) -> bool:
+        """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
+        if not isinstance(ev, dict) or ev.get("n") == ss.get("_drop_n"):
             return False
-        ss["_drop_n"] = drop.get("n")
-        new = [k for k in (drop.get("order") or []) if k in PRODUCT_KEYS]
+        ss["_drop_n"] = ev.get("n")
+        action, pkey = ev.get("action"), ev.get("key")
+        if action in ("edit", "delete") and pkey in PRODUCT_KEYS:
+            for part in ("n", "w", "t"):
+                ss.pop(f"ep_{part}_{pkey}", None)  # form edit selalu mulai dari data tersimpan
+            (edit_product_dialog if action == "edit" else delete_product_dialog)(pkey)
+            return False
+        new = [k for k in (ev.get("order") or []) if k in PRODUCT_KEYS]
         if len(new) != len(PRODUCT_KEYS) or set(new) != set(PRODUCT_KEYS) or new == state["productOrder"]:
             return False
         state["productOrder"] = new
@@ -755,7 +834,7 @@ with tab_sum:
         if apply_card_drop(ret):
             st.rerun()
     except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
-        md(f'<div class="cards3">{"".join(product_card(k) for k in order)}</div>')
+        md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in order)}</div>')
     h1, h2 = st.columns([4, 1])
     h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
     if h2.button("↺ Reset urutan", key="reset_order"):
@@ -831,6 +910,12 @@ with tab_sum:
                 k4.markdown(spacer(), unsafe_allow_html=True)
                 if k4.button("🗑️ Hapus", key=f"cp_del_{key}"):
                     delete_product_dialog(key)
+
+        for rk in state["removedProducts"]:
+            with st.container(border=True):
+                r1, r2 = st.columns([3, 1])
+                r1.markdown(f"**{core._BASE_LABELS[rk]}** · produk bawaan yang dihapus")
+                r2.button("↩️ Pulihkan", key=f"restore_{rk}", on_click=cb_restore_product, args=(rk,))
 
 # ----------------------------------------------------------------------------
 # Tab Input Harian
@@ -1055,7 +1140,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customProducts", "productWeights", "productOrder")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customProducts", "productWeights", "productNames", "removedProducts", "productOrder")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")
