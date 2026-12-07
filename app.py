@@ -33,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v9"
+APP_VERSION = "2026-12-08-v10"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -470,10 +470,40 @@ def cb_update_product(key: str) -> None:
         flash("⚠️ Nama produk kosong atau sudah dipakai produk lain.")
         return
     item["name"] = name
-    w = core.num(ss.get(f"cp_w_{key}"))
-    item["weight"] = int(w) if w % 1 == 0 else round(w, 2)
     commit(state)
     flash(f"✅ Produk {name} diperbarui.")
+
+
+def cb_update_weight(key: str) -> None:
+    ss = st.session_state
+    state = load_state()
+    w = core.num(ss.get(f"wgt_{key}"))
+    if w < 0:
+        flash("⚠️ Bobot tidak boleh negatif.")
+        return
+    w = int(w) if w % 1 == 0 else round(w, 2)
+    item = next((c for c in state["customProducts"] if c["key"] == key), None)
+    if item:
+        item["weight"] = w
+    elif key in core._BASE_POINTS:
+        if w == core._BASE_POINTS[key]:
+            state["productWeights"].pop(key, None)
+        else:
+            state["productWeights"][key] = w
+    else:
+        flash("⚠️ Produk tidak ditemukan.")
+        return
+    commit(state)
+    flash(f"✅ Bobot {PRODUCT_LABELS.get(key, key)} diubah menjadi {fmt_num(w)}.")
+
+
+def cb_reset_weights() -> None:
+    state = load_state()
+    state["productWeights"] = {}
+    commit(state)
+    for k, base in core._BASE_POINTS.items():
+        st.session_state[f"wgt_{k}"] = float(base)
+    flash("↺ Bobot produk bawaan dikembalikan ke nilai awal.")
 
 
 @st.dialog("Hapus Produk")
@@ -735,13 +765,27 @@ with tab_sum:
 
     with st.expander("⚙️ Ubah Target Cabang per Produk"):
         md("""<div class="note">Target cabang wajib lebih dari 0 dan tersimpan otomatis begitu angka diubah.
-        Produk Kopra bernilai 2 poin per akuisisi.</div>""")
+        Bobot poin tiap produk diatur di panel “Ubah Bobot Poin per Produk”.</div>""")
         for i in range(0, len(PRODUCT_KEYS), 3):
             cols = st.columns(3)
             for col, key in zip(cols, PRODUCT_KEYS[i:i + 3]):
                 product_input(col, key, f"{core.product_label(key)} (bobot {fmt_num(PRODUCT_POINTS[key])})",
                               min_value=1, value=int(core.num(targets.get(key))),
                               key=f"tgt_{key}", on_change=cb_update_target, args=(key,))
+
+    with st.expander("⚖️ Ubah Bobot Poin per Produk"):
+        md("""<div class="note">Bobot poin = poin karyawan untuk <b>setiap 1 satuan</b> produk (contoh: Livin’ bobot 1,
+        MTB bobot 5). Bobot boleh desimal (mis. 0,5) atau 0 bila tidak menambah poin. Tersimpan otomatis begitu
+        angka diubah. <b>Perhatian:</b> poin dihitung ulang dari seluruh data, jadi mengubah bobot juga mengubah
+        poin dan achievement data lama (semua periode).</div>""")
+        for i in range(0, len(PRODUCT_KEYS), 3):
+            cols = st.columns(3)
+            for col, key in zip(cols, PRODUCT_KEYS[i:i + 3]):
+                col.number_input(core.product_label(key), min_value=0.0, step=0.5, format="%g",
+                                 value=float(PRODUCT_POINTS[key]), key=f"wgt_{key}",
+                                 on_change=cb_update_weight, args=(key,))
+        st.button("↺ Kembalikan bobot bawaan", key="reset_weights", on_click=cb_reset_weights,
+                  help="Hanya untuk 9 produk bawaan; bobot produk tambahan tidak diubah.")
 
     with st.expander("➕ Kelola Produk (tambah produk baru, mis. Fee Based Income)"):
         md("""<div class="note">Produk baru langsung muncul di <b>Input Harian</b>, kartu target, leaderboard, dan laporan,
@@ -779,9 +823,9 @@ with tab_sum:
         for c in state["customProducts"]:
             key = c["key"]
             with st.container(border=True):
-                k1, k2, k3, k4 = st.columns([2, 1, 0.9, 0.9])
-                k1.text_input(f"Nama ({'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'})", value=c["name"], key=f"cp_n_{key}")
-                k2.number_input("Bobot poin", min_value=0.0, step=0.5, value=float(c["weight"]), key=f"cp_w_{key}")
+                k1, k3, k4 = st.columns([2.4, 0.9, 0.9])
+                k1.text_input(f"Nama ({'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'}) · bobot diatur di panel Bobot Poin",
+                              value=c["name"], key=f"cp_n_{key}")
                 k3.markdown(spacer(), unsafe_allow_html=True)
                 k3.button("💾 Simpan", key=f"cp_save_{key}", on_click=cb_update_product, args=(key,))
                 k4.markdown(spacer(), unsafe_allow_html=True)
@@ -1011,7 +1055,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customProducts")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customProducts", "productWeights", "productOrder")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")

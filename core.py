@@ -52,8 +52,11 @@ _BASE_LABELS = dict(PRODUCT_LABELS)
 PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 
 
-def apply_catalog(custom_products) -> None:
+def apply_catalog(custom_products, weight_overrides=None) -> None:
     PRODUCT_POINTS.clear(); PRODUCT_POINTS.update(_BASE_POINTS)
+    for k, w in (weight_overrides or {}).items():  # bobot poin produk bawaan yang diubah pengguna
+        if k in _BASE_POINTS:
+            PRODUCT_POINTS[k] = w
     PRODUCT_LABELS.clear(); PRODUCT_LABELS.update(_BASE_LABELS)
     PRODUCT_UNITS.clear(); PRODUCT_UNITS.update({k: "jumlah" for k in _BASE_POINTS})
     for c in custom_products or []:
@@ -479,7 +482,19 @@ def normalize_state(data: dict | None) -> dict:
             customs.append({"key": key, "name": name,
                             "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah", "weight": 0})
             legacy[key] = parse_amount(c.get("target"))
-    apply_catalog(customs)
+    weights = {}  # hanya yang berbeda dari bobot bawaan
+    raw_w = data.get("productWeights") if isinstance(data.get("productWeights"), dict) else {}
+    for k, base in _BASE_POINTS.items():
+        try:
+            w = float(raw_w[k])
+        except (KeyError, TypeError, ValueError):
+            continue  # tidak ada / tidak valid -> pakai bobot bawaan
+        if w < 0 or w != w:
+            continue
+        w = int(w) if w % 1 == 0 else round(w, 2)
+        if w != base:
+            weights[k] = w
+    apply_catalog(customs, weights)
 
     targets = dict(DEFAULT_PRODUCT_TARGETS)
     for k in PRODUCT_KEYS:
@@ -502,7 +517,8 @@ def normalize_state(data: dict | None) -> dict:
             order.append(k)
     order += [k for k in PRODUCT_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
     return {"employees": employees, "records": records, "productTargets": targets,
-            "customProducts": customs, "productOrder": order, "lastUpdate": data.get("lastUpdate")}
+            "customProducts": customs, "productWeights": weights, "productOrder": order,
+            "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -568,6 +584,7 @@ class FirebaseStore:
             "productTargets": state["productTargets"],
             "customProducts": state.get("customProducts") or None,
             "productOrder": state.get("productOrder") or None,
+            "productWeights": state.get("productWeights") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
