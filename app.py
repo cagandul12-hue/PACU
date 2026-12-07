@@ -46,6 +46,16 @@ def read_secrets() -> tuple[dict, str | None]:
                     flat.setdefault(k2, v[k2])
             else:
                 flat[k] = v
+        flat = {str(k).strip().lower(): v for k, v in flat.items()}
+        alias = {"supabase_url": ("supabase_url", "supabase_project_url", "url"),
+                 "supabase_key": ("supabase_key", "supabase_secret_key", "supabase_service_key",
+                                  "supabase_service_role_key", "secret_key", "key")}
+        for target, names in alias.items():
+            if not flat.get(target):
+                for n in names:
+                    if flat.get(n):
+                        flat[target] = flat[n]
+                        break
         return flat, None
     except Exception as exc:  # noqa: BLE001
         return {}, f"{type(exc).__name__}: {exc}"
@@ -59,7 +69,8 @@ def _build_store(sb_url: str, sb_key: str, sb_table: str, fb_url: str, fb_auth: 
         return core.SupabaseStore(sb_url, sb_key, sb_table, seed_path=seed)
     if fb_url:
         return core.FirebaseStore(fb_url, fb_auth or None, fb_node)
-    raise RuntimeError("Secrets supabase_url dan supabase_key belum diisi / tidak terbaca.")
+    raise RuntimeError("Secrets supabase_url dan supabase_key belum diisi / tidak terbaca. "
+                       "Lihat kotak '🔧 Cek koneksi penyimpanan' di bawah untuk nama yang terbaca.")
 
 
 def get_store():
@@ -929,7 +940,7 @@ def render_diagnosis() -> None:
             out.append(f"Tes koneksi       : GAGAL -> {str(exc)[:300]}")
     else:
         out.append("Tes koneksi       : dilewati (Supabase tidak dipakai)")
-    with st.expander("🔧 Cek koneksi penyimpanan", expanded=bool(store_error)):
+    with st.expander("🔧 Cek koneksi penyimpanan", expanded=bool(store_error or store is None)):
         st.code("\n".join(out), language=None)
 
 
