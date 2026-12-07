@@ -52,28 +52,42 @@ def read_secrets() -> tuple[dict, str | None]:
 
 
 @st.cache_resource
+def _build_store(sb_url: str, sb_key: str, sb_table: str, fb_url: str, fb_auth: str, fb_node: str):
+    """Dibuat ulang otomatis bila isi Secrets berubah (tidak perlu reboot manual)."""
+    seed = os.path.join(BASE, "data", "seed.json")
+    if sb_url and sb_key:
+        return core.SupabaseStore(sb_url, sb_key, sb_table, seed_path=seed)
+    if fb_url:
+        return core.FirebaseStore(fb_url, fb_auth or None, fb_node)
+    raise RuntimeError("Secrets supabase_url dan supabase_key belum diisi / tidak terbaca.")
+
+
 def get_store():
     sec, _err = read_secrets()
-    seed = os.path.join(BASE, "data", "seed.json")
-    sb_url, sb_key = sec.get("supabase_url"), sec.get("supabase_key")
-    if sb_url and sb_key:
-        return core.SupabaseStore(str(sb_url).strip().strip("\"'"), str(sb_key).strip().strip("\"'"),
-                                  str(sec.get("supabase_table", "pacu_state")), seed_path=seed)
-    if sec.get("firebase_db_url"):
-        return core.FirebaseStore(sec["firebase_db_url"], sec.get("firebase_auth") or None,
-                                  sec.get("firebase_node", "raceDashboard"))
-    path = os.environ.get("PACU_DATA_FILE", os.path.join(BASE, "data", "pacu_data.json"))
-    return core.JsonStore(path, seed)
+    clean = lambda v: str(v or "").strip().strip("\"'")
+    return _build_store(clean(sec.get("supabase_url")), clean(sec.get("supabase_key")),
+                        clean(sec.get("supabase_table")) or "pacu_state",
+                        clean(sec.get("firebase_db_url")), clean(sec.get("firebase_auth")),
+                        clean(sec.get("firebase_node")) or "raceDashboard")
 
 
-store = get_store()
+try:
+    store = get_store()
+    store_init_error = None
+except Exception as exc:  # noqa: BLE001
+    store = None
+    store_init_error = str(exc)
 
 
 def load_state() -> dict:
+    if store is None:
+        raise RuntimeError(store_init_error)
     return store.load()
 
 
 def commit(state: dict) -> None:
+    if store is None:
+        raise RuntimeError(store_init_error)
     store.save(state)
 
 
@@ -550,7 +564,7 @@ if store_error:
 # Header + filter periode global
 # ----------------------------------------------------------------------------
 dot = "pulse off" if store_error else "pulse"
-live = "Menunggu penyimpanan" if store_error else store.label
+live = "Menunggu penyimpanan" if (store_error or store is None) else store.label
 md(f"""
 <div class="topbar">
   <img src="data:image/png;base64,{logo_b64()}" alt="{APP_NAME} – {APP_TAGLINE}">
@@ -881,7 +895,7 @@ def render_diagnosis() -> None:
     url = str(flat.get("supabase_url") or "")
     key = str(flat.get("supabase_key") or "")
     out = [f"Versi kode        : {APP_VERSION}",
-           f"Penyimpanan dipakai: {type(store).__name__}"]
+           f"Penyimpanan dipakai: {type(store).__name__ if store else 'TIDAK ADA'}"]
     if err:
         out.append(f"Secrets gagal dibaca: {err}")
     else:
@@ -924,7 +938,7 @@ render_diagnosis()
 # ----------------------------------------------------------------------------
 # Sinkron otomatis antar perangkat (hanya bila memakai Supabase)
 # ----------------------------------------------------------------------------
-if getattr(store, "supports_sync", False) and not store_error:
+if store is not None and getattr(store, "supports_sync", False) and not store_error:
     @st.fragment(run_every=8)
     def _auto_sync() -> None:
         try:
