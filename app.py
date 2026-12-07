@@ -32,7 +32,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-11-24-v4"
+APP_VERSION = "2026-12-07-v5"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -449,6 +449,41 @@ def cb_update_target(key: str) -> None:
     flash(f"✅ Target {PRODUCT_LABELS[key]} diperbarui menjadi {int(val)}.")
 
 
+def cb_update_custom(cid: str) -> None:
+    ss = st.session_state
+    state = load_state()
+    item = next((c for c in state["customTargets"] if c["id"] == cid), None)
+    if not item:
+        flash("⚠️ Target tidak ditemukan.")
+        return
+    tgt = core.parse_amount(ss.get(f"ct_t_{cid}"))
+    real = core.parse_amount(ss.get(f"ct_r_{cid}"))
+    if tgt <= 0:
+        flash("⚠️ Target harus lebih dari 0.")
+        return
+    item["target"], item["realization"] = tgt, real
+    commit(state)
+    flash(f"✅ {item['name']} diperbarui.")
+
+
+@st.dialog("Hapus Target Tambahan")
+def delete_custom_dialog(cid: str) -> None:
+    state = load_state()
+    item = next((c for c in state["customTargets"] if c["id"] == cid), None)
+    if not item:
+        st.warning("Target tidak ditemukan.")
+        return
+    st.write(f"Hapus target **{item['name']}**? Tindakan ini tidak dapat dibatalkan.")
+    b1, b2 = st.columns(2)
+    if b1.button("Ya, hapus", type="primary", key=f"ctdel_ok_{cid}"):
+        state["customTargets"] = [c for c in state["customTargets"] if c["id"] != cid]
+        commit(state)
+        flash(f"🗑️ Target {item['name']} dihapus.")
+        st.rerun()
+    if b2.button("Batal", key=f"ctdel_no_{cid}"):
+        st.rerun()
+
+
 def cb_focus_employee() -> None:
     st.session_state["d_emp"] = st.session_state.get("e_pick")
     flash("🔎 Filter Karyawan di tab Detail Input sudah diarahkan ke karyawan ini.")
@@ -556,6 +591,7 @@ except Exception as exc:  # noqa: BLE001
     store_error = str(exc)
 
 employees, all_records, targets = state["employees"], state["records"], state["productTargets"]
+custom_targets = state["customTargets"]
 emp_by_id = {e["id"]: e for e in employees}
 emp_names = [e["name"] for e in employees]
 
@@ -657,6 +693,26 @@ with tab_sum:
         </div>"""
     md(f'<div class="cards3">{cards}</div>')
 
+    if custom_targets:
+        section("Target Tambahan", "Realisasi diisi manual lewat panel “Kelola Target Tambahan” di bawah")
+        cards = ""
+        for c in custom_targets:
+            is_rp = c["unit"] == "rupiah"
+            real, target = core.num(c["realization"]), core.num(c["target"])
+            f_short, f_full = (core.fmt_rp_short, core.fmt_rp) if is_rp else (fmt_num, fmt_num)
+            rate = core.product_achievement(real, target)
+            remain = "Target tercapai 🎉" if real >= target else f"Kurang {f_full(target - real)} lagi"
+            cards += f"""
+            <div class="ptc {core.status_class(rate)}">
+              <div class="row"><div class="label">{esc(c['name'].upper())}</div>
+                <div class="chip">{"Rupiah" if is_rp else "Jumlah"}</div></div>
+              <div class="main">{esc(f_short(real))} <span>/ {esc(f_short(target))}</span></div>
+              <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
+              <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}</div>
+              {bar(rate)}
+            </div>"""
+        md(f'<div class="cards3">{cards}</div>')
+
     with st.expander("⚙️ Ubah Target Cabang per Produk"):
         md("""<div class="note">Target cabang wajib lebih dari 0 dan tersimpan otomatis begitu angka diubah.
         Produk Kopra bernilai 2 poin per akuisisi.</div>""")
@@ -666,6 +722,51 @@ with tab_sum:
                 col.number_input(f"{PRODUCT_LABELS[key]} (bobot {fmt_num(PRODUCT_POINTS[key])})",
                                  min_value=1, step=1, value=int(core.num(targets.get(key))),
                                  key=f"tgt_{key}", on_change=cb_update_target, args=(key,))
+
+    with st.expander("➕ Kelola Target Tambahan (mis. Fee Based Income dalam Rupiah)"):
+        md("""<div class="note">Tambahkan target di luar produk bawaan, misalnya <b>Fee Based Income (FBI)</b> dalam Rupiah.
+        Target dan realisasi diisi manual (tidak menambah poin karyawan). Angka boleh diketik dengan titik,
+        contoh <b>500.000.000</b>.</div>""")
+        with st.form("add_custom", clear_on_submit=True):
+            a1, a2 = st.columns([2, 1])
+            c_name = a1.text_input("Nama target", placeholder="Contoh: Fee Based Income (FBI)")
+            c_unit = a2.selectbox("Satuan", ["Rupiah (Rp)", "Jumlah"])
+            b1, b2, b3 = st.columns([1.3, 1.3, 1])
+            c_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
+            c_real = b2.text_input("Realisasi saat ini (boleh kosong)", placeholder="0")
+            b3.markdown(spacer(), unsafe_allow_html=True)
+            c_submit = b3.form_submit_button("➕ Tambah", type="primary")
+        if c_submit:
+            name = " ".join((c_name or "").split())
+            tgt = core.parse_amount(c_target)
+            taken = {x.casefold() for x in PRODUCT_LABELS.values()} | {c["name"].casefold() for c in custom_targets}
+            if not name:
+                st.warning("Nama target wajib diisi.")
+            elif name.casefold() in taken:
+                st.warning(f"Target “{name}” sudah ada.")
+            elif tgt <= 0:
+                st.warning("Target cabang harus lebih dari 0.")
+            else:
+                state["customTargets"].append({"id": core.uid(), "name": name,
+                                               "unit": "rupiah" if c_unit.startswith("Rupiah") else "jumlah",
+                                               "target": tgt, "realization": core.parse_amount(c_real)})
+                commit(state)
+                flash(f"✅ Target {name} ditambahkan.")
+                st.rerun()
+
+        for c in custom_targets:
+            cid, pre = c["id"], ("Rp " if c["unit"] == "rupiah" else "")
+            with st.container(border=True):
+                k1, k2, k3, k4, k5 = st.columns([1.6, 1.3, 1.3, 0.8, 0.8])
+                k1.markdown(f"**{c['name']}**  \n{'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'}")
+                k2.text_input(f"Target ({pre.strip() or 'jumlah'})", value=fmt_num(c["target"]), key=f"ct_t_{cid}")
+                k3.text_input(f"Realisasi ({pre.strip() or 'jumlah'})", value=fmt_num(c["realization"]),
+                              key=f"ct_r_{cid}")
+                k4.markdown(spacer(), unsafe_allow_html=True)
+                k4.button("💾 Simpan", key=f"ct_save_{cid}", on_click=cb_update_custom, args=(cid,))
+                k5.markdown(spacer(), unsafe_allow_html=True)
+                if k5.button("🗑️ Hapus", key=f"ct_del_{cid}"):
+                    delete_custom_dialog(cid)
 
 # ----------------------------------------------------------------------------
 # Tab Input Harian
@@ -890,7 +991,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customTargets")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")

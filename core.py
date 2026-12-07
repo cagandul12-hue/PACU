@@ -107,6 +107,44 @@ def fmt_pct(n: Any) -> str:
     return fmt_num(n) + "%"
 
 
+def fmt_rp(n: Any) -> str:
+    """Rupiah lengkap gaya id-ID: Rp 1.250.000.000"""
+    return "Rp " + f"{int(round(num(n))):,}".replace(",", ".")
+
+
+def _short(v: float) -> str:
+    return f"{v:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def fmt_rp_short(n: Any) -> str:
+    """Rupiah ringkas untuk kartu: Rp 1,25 M / Rp 12,5 jt."""
+    v = num(n)
+    if abs(v) >= 1e12:
+        return f"Rp {_short(v / 1e12)} T"
+    if abs(v) >= 1e9:
+        return f"Rp {_short(v / 1e9)} M"
+    if abs(v) >= 1e6:
+        return f"Rp {_short(v / 1e6)} jt"
+    return fmt_rp(v)
+
+
+def parse_amount(text: Any) -> float | int:
+    """Baca angka ketikan pengguna: '1.250.000.000', '500000', '1,5' -> angka. Tidak valid -> 0."""
+    if isinstance(text, (int, float)):
+        v = float(text)
+    else:
+        t = "".join(ch for ch in str(text or "") if ch.isdigit() or ch in ".,")
+        if "," in t:  # gaya id-ID: titik = ribuan, koma = desimal
+            t = t.replace(".", "").replace(",", ".")
+        elif t.count(".") > 1 or (t.count(".") == 1 and len(t.split(".")[1]) == 3):
+            t = t.replace(".", "")  # 1.250.000 atau 500.000
+        try:
+            v = float(t)
+        except ValueError:
+            return 0
+    return int(v) if v % 1 == 0 else round(v, 2)
+
+
 def status_class(rate: float) -> str:
     if rate >= 100:
         return "green"
@@ -257,7 +295,7 @@ def kpis(employees, records) -> dict:
 # ----------------------------------------------------------------------------
 # Baris export (struktur kolom sama dengan web asli)
 # ----------------------------------------------------------------------------
-def product_summary_rows(records, product_targets, start, end):
+def product_summary_rows(records, product_targets, start, end, custom_targets=None):
     filtered = filter_records(records, start, end)
     totals = product_realization(filtered)
     rows = [["Product", "Target", "Realization", "AchievementPercent", "PeriodStart", "PeriodEnd"]]
@@ -266,6 +304,10 @@ def product_summary_rows(records, product_targets, start, end):
         real = totals[k]
         rows.append([PRODUCT_LABELS[k], target, real,
                      round(product_achievement(real, target), 2), start, end])
+    for c in custom_targets or []:  # target tambahan (mis. FBI); realisasi = nilai terakhir yang diisi manual
+        label = c["name"] + (" (Rp)" if c.get("unit") == "rupiah" else "")
+        rows.append([label, num(c.get("target")), num(c.get("realization")),
+                     round(product_achievement(c.get("realization"), c.get("target")), 2), start, end])
     return rows
 
 
@@ -296,7 +338,8 @@ def detail_rows(records, start, end):
 def build_report_sheets(state, start, end, datasets, group=None, employee=None):
     employees, records = state["employees"], state["records"]
     builders = {
-        "ProductSummary": lambda: product_summary_rows(records, state["productTargets"], start, end),
+        "ProductSummary": lambda: product_summary_rows(records, state["productTargets"], start, end,
+                                                       state.get("customTargets")),
         "Leaderboard": lambda: leaderboard_rows(employees, records, start, end, group, employee),
         "DailyInputs": lambda: detail_rows(records, start, end),
     }
@@ -389,8 +432,16 @@ def normalize_state(data: dict | None) -> dict:
     records = _as_list(data.get("records"))
     for r in records:
         r.setdefault("id", uid())
+    customs = []
+    for c in _as_list(data.get("customTargets")):
+        name = " ".join(str(c.get("name") or "").split())
+        if not name:
+            continue
+        customs.append({"id": c.get("id") or uid(), "name": name,
+                        "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah",
+                        "target": parse_amount(c.get("target")), "realization": parse_amount(c.get("realization"))})
     return {"employees": employees, "records": records, "productTargets": targets,
-            "lastUpdate": data.get("lastUpdate")}
+            "customTargets": customs, "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -454,6 +505,7 @@ class FirebaseStore:
             "employees": state["employees"] or None,
             "records": state["records"] or None,
             "productTargets": state["productTargets"],
+            "customTargets": state.get("customTargets") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
