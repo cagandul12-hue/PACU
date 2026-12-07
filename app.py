@@ -26,13 +26,13 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(BASE, "assets")
 
 st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
-                   page_icon=os.path.join(ASSETS, "icon.png"), layout="wide")
+                   page_icon=os.path.join(ASSETS, "favicon.png"), layout="wide")
 
 
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-07-v5"
+APP_VERSION = "2026-12-07-v6"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -291,6 +291,8 @@ label,.stWidgetLabel p{color:var(--head)!important;font-weight:700!important;fon
 .stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{
 background:linear-gradient(135deg,#062b63,#0055b8);border:none;color:#fff;box-shadow:0 8px 18px rgba(0,85,184,.22)}
 div[data-testid="stExpander"]{background:var(--card);border:1px solid var(--bd)!important;border-radius:16px}
+div[data-testid="stExpander"]{margin-top:26px}
+div[data-testid="stExpander"]+div[data-testid="stExpander"]{margin-top:14px}
 
 /* ===== keterbacaan widget bawaan Streamlit ===== */
 [data-testid="stMainMenu"]{display:none}
