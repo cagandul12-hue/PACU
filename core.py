@@ -8,6 +8,7 @@ Aturan bisnis:
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import tempfile
@@ -43,6 +44,40 @@ PRODUCT_LABELS = {
     "deposito": "Deposito",
     "kopra": "Kopra",
 }
+
+# Registri produk: 9 produk bawaan + produk tambahan buatan pengguna (disimpan di state["customProducts"]).
+# Dict/list di bawah diubah *di tempat* oleh apply_catalog() agar semua fungsi hitung ikut membaca produk terbaru.
+_BASE_POINTS = dict(PRODUCT_POINTS)
+_BASE_LABELS = dict(PRODUCT_LABELS)
+PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
+
+
+def apply_catalog(custom_products) -> None:
+    PRODUCT_POINTS.clear(); PRODUCT_POINTS.update(_BASE_POINTS)
+    PRODUCT_LABELS.clear(); PRODUCT_LABELS.update(_BASE_LABELS)
+    PRODUCT_UNITS.clear(); PRODUCT_UNITS.update({k: "jumlah" for k in _BASE_POINTS})
+    for c in custom_products or []:
+        PRODUCT_POINTS[c["key"]] = c["weight"]
+        PRODUCT_LABELS[c["key"]] = c["name"]
+        PRODUCT_UNITS[c["key"]] = c["unit"]
+    PRODUCT_KEYS[:] = list(PRODUCT_POINTS)
+
+
+def is_rupiah(key: str) -> bool:
+    return PRODUCT_UNITS.get(key) == "rupiah"
+
+
+def product_label(key: str) -> str:
+    """Nama produk untuk judul kolom/input; produk Rupiah diberi tanda (Rp)."""
+    return PRODUCT_LABELS[key] + (" (Rp)" if is_rupiah(key) else "")
+
+
+def fmt_value(key: str, n, short: bool = True) -> str:
+    """Format angka sesuai satuan produk: jumlah biasa atau Rupiah (ringkas/lengkap)."""
+    if is_rupiah(key):
+        return fmt_rp_short(n) if short else fmt_rp(n)
+    return fmt_num(n)
+
 
 TARGETS = {"R01": 6, "R02": 10, "R03": 15, "R04": 20}
 GROUPS = list(TARGETS.keys())
@@ -295,19 +330,15 @@ def kpis(employees, records) -> dict:
 # ----------------------------------------------------------------------------
 # Baris export (struktur kolom sama dengan web asli)
 # ----------------------------------------------------------------------------
-def product_summary_rows(records, product_targets, start, end, custom_targets=None):
+def product_summary_rows(records, product_targets, start, end):
     filtered = filter_records(records, start, end)
     totals = product_realization(filtered)
     rows = [["Product", "Target", "Realization", "AchievementPercent", "PeriodStart", "PeriodEnd"]]
     for k in PRODUCT_KEYS:
         target = num(product_targets.get(k))
         real = totals[k]
-        rows.append([PRODUCT_LABELS[k], target, real,
+        rows.append([product_label(k), target, real,
                      round(product_achievement(real, target), 2), start, end])
-    for c in custom_targets or []:  # target tambahan (mis. FBI); realisasi = nilai terakhir yang diisi manual
-        label = c["name"] + (" (Rp)" if c.get("unit") == "rupiah" else "")
-        rows.append([label, num(c.get("target")), num(c.get("realization")),
-                     round(product_achievement(c.get("realization"), c.get("target")), 2), start, end])
     return rows
 
 
@@ -330,7 +361,7 @@ def detail_rows(records, start, end):
             v = num(r.get(k))
             if not v:
                 continue
-            rows.append([r.get("date", ""), r.get("employeeName", ""), "", PRODUCT_LABELS[k],
+            rows.append([r.get("date", ""), r.get("employeeName", ""), "", product_label(k),
                          "Daily Acquisition", v, r.get("remarks", ""), "", ""])
     return rows
 
@@ -338,8 +369,7 @@ def detail_rows(records, start, end):
 def build_report_sheets(state, start, end, datasets, group=None, employee=None):
     employees, records = state["employees"], state["records"]
     builders = {
-        "ProductSummary": lambda: product_summary_rows(records, state["productTargets"], start, end,
-                                                       state.get("customTargets")),
+        "ProductSummary": lambda: product_summary_rows(records, state["productTargets"], start, end),
         "Leaderboard": lambda: leaderboard_rows(employees, records, start, end, group, employee),
         "DailyInputs": lambda: detail_rows(records, start, end),
     }
@@ -417,14 +447,46 @@ def _as_list(value) -> list:
     return []
 
 
+def _clean_name(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _legacy_key(c: dict) -> str:
+    """Kunci stabil untuk migrasi 'target tambahan' versi lama menjadi produk."""
+    return "cp_" + hashlib.md5(str(c.get("id") or c.get("name")).encode("utf-8")).hexdigest()[:8]
+
+
 def normalize_state(data: dict | None) -> dict:
+    """Rapikan data dari penyimpanan. Sekaligus mengaktifkan katalog produk (apply_catalog)."""
     data = data or {}
+    raw = data.get("productTargets") if isinstance(data.get("productTargets"), dict) else {}
+
+    customs, seen = [], set(_BASE_POINTS)
+    for c in _as_list(data.get("customProducts")):
+        name, key = _clean_name(c.get("name")), str(c.get("key") or "")
+        if not name or not key.startswith("cp_") or key in seen:
+            continue
+        seen.add(key)
+        w = num(c.get("weight"))
+        customs.append({"key": key, "name": name,
+                        "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah",
+                        "weight": int(w) if w % 1 == 0 else round(w, 2)})
+    legacy = {}  # migrasi dari fitur 'Target Tambahan' lama: jadi produk biasa (realisasi diisi lewat input harian)
+    for c in _as_list(data.get("customTargets")):
+        name, key = _clean_name(c.get("name")), _legacy_key(c)
+        if name and key not in seen:
+            seen.add(key)
+            customs.append({"key": key, "name": name,
+                            "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah", "weight": 0})
+            legacy[key] = parse_amount(c.get("target"))
+    apply_catalog(customs)
+
     targets = dict(DEFAULT_PRODUCT_TARGETS)
-    raw = data.get("productTargets")
-    if isinstance(raw, dict):
-        for k in PRODUCT_KEYS:
-            if num(raw.get(k)) > 0:
-                targets[k] = num(raw[k]) if num(raw[k]) % 1 else int(num(raw[k]))
+    for k in PRODUCT_KEYS:
+        v = num(raw.get(k)) or num(legacy.get(k))
+        if v > 0:
+            targets[k] = int(v) if v % 1 == 0 else v
+        targets.setdefault(k, 1)
     employees = [e for e in _as_list(data.get("employees")) if e.get("name")]
     for e in employees:
         e.setdefault("id", uid())
@@ -432,16 +494,8 @@ def normalize_state(data: dict | None) -> dict:
     records = _as_list(data.get("records"))
     for r in records:
         r.setdefault("id", uid())
-    customs = []
-    for c in _as_list(data.get("customTargets")):
-        name = " ".join(str(c.get("name") or "").split())
-        if not name:
-            continue
-        customs.append({"id": c.get("id") or uid(), "name": name,
-                        "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah",
-                        "target": parse_amount(c.get("target")), "realization": parse_amount(c.get("realization"))})
     return {"employees": employees, "records": records, "productTargets": targets,
-            "customTargets": customs, "lastUpdate": data.get("lastUpdate")}
+            "customProducts": customs, "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -505,7 +559,7 @@ class FirebaseStore:
             "employees": state["employees"] or None,
             "records": state["records"] or None,
             "productTargets": state["productTargets"],
-            "customTargets": state.get("customTargets") or None,
+            "customProducts": state.get("customProducts") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)

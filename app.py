@@ -32,7 +32,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-07-v7"
+APP_VERSION = "2026-12-08-v8"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -394,6 +394,13 @@ st.markdown(CSS + theme_css, unsafe_allow_html=True)
 # ----------------------------------------------------------------------------
 # Callback & dialog
 # ----------------------------------------------------------------------------
+
+def product_input(col, product_key: str, label: str, **kw):
+    """number_input yang menyesuaikan satuan: Rupiah memakai langkah besar."""
+    step = 1_000_000 if core.is_rupiah(product_key) else 1
+    return col.number_input(label, min_value=kw.pop("min_value", 0), step=step, **kw)
+
+
 def _reset_numbers() -> None:
     ss = st.session_state
     for k in PRODUCT_KEYS:
@@ -449,38 +456,42 @@ def cb_update_target(key: str) -> None:
     flash(f"✅ Target {PRODUCT_LABELS[key]} diperbarui menjadi {int(val)}.")
 
 
-def cb_update_custom(cid: str) -> None:
+def cb_update_product(key: str) -> None:
     ss = st.session_state
     state = load_state()
-    item = next((c for c in state["customTargets"] if c["id"] == cid), None)
+    item = next((c for c in state["customProducts"] if c["key"] == key), None)
     if not item:
-        flash("⚠️ Target tidak ditemukan.")
+        flash("⚠️ Produk tidak ditemukan.")
         return
-    tgt = core.parse_amount(ss.get(f"ct_t_{cid}"))
-    real = core.parse_amount(ss.get(f"ct_r_{cid}"))
-    if tgt <= 0:
-        flash("⚠️ Target harus lebih dari 0.")
+    name = " ".join((ss.get(f"cp_n_{key}") or "").split())
+    taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k != key}
+    if not name or name.casefold() in taken:
+        flash("⚠️ Nama produk kosong atau sudah dipakai produk lain.")
         return
-    item["target"], item["realization"] = tgt, real
+    item["name"] = name
+    w = core.num(ss.get(f"cp_w_{key}"))
+    item["weight"] = int(w) if w % 1 == 0 else round(w, 2)
     commit(state)
-    flash(f"✅ {item['name']} diperbarui.")
+    flash(f"✅ Produk {name} diperbarui.")
 
 
-@st.dialog("Hapus Target Tambahan")
-def delete_custom_dialog(cid: str) -> None:
+@st.dialog("Hapus Produk")
+def delete_product_dialog(key: str) -> None:
     state = load_state()
-    item = next((c for c in state["customTargets"] if c["id"] == cid), None)
+    item = next((c for c in state["customProducts"] if c["key"] == key), None)
     if not item:
-        st.warning("Target tidak ditemukan.")
+        st.warning("Produk tidak ditemukan.")
         return
-    st.write(f"Hapus target **{item['name']}**? Tindakan ini tidak dapat dibatalkan.")
+    st.write(f"Hapus produk **{item['name']}**? Produk ini hilang dari input, kartu, dan laporan. "
+             "Data input lama untuk produk ini ikut tidak ditampilkan lagi.")
     b1, b2 = st.columns(2)
-    if b1.button("Ya, hapus", type="primary", key=f"ctdel_ok_{cid}"):
-        state["customTargets"] = [c for c in state["customTargets"] if c["id"] != cid]
+    if b1.button("Ya, hapus", type="primary", key=f"pdel_ok_{key}"):
+        state["customProducts"] = [c for c in state["customProducts"] if c["key"] != key]
+        state["productTargets"].pop(key, None)
         commit(state)
-        flash(f"🗑️ Target {item['name']} dihapus.")
+        flash(f"🗑️ Produk {item['name']} dihapus.")
         st.rerun()
-    if b2.button("Batal", key=f"ctdel_no_{cid}"):
+    if b2.button("Batal", key=f"pdel_no_{key}"):
         st.rerun()
 
 
@@ -526,8 +537,8 @@ def edit_dialog(rid: str) -> None:
     vals = {}
     cols = st.columns(5)
     for i, k in enumerate(PRODUCT_KEYS):
-        vals[k] = cols[i % 5].number_input(PRODUCT_LABELS[k], min_value=0, step=1,
-                                           value=int(core.num(rec.get(k))), key=f"ed_{k}_{rid}")
+        vals[k] = product_input(cols[i % 5], k, core.product_label(k),
+                                value=int(core.num(rec.get(k))), key=f"ed_{k}_{rid}")
     remarks = st.text_input("Remark / Status", value=rec.get("remarks", ""), key=f"ed_r_{rid}")
     new_rec = {"id": rid, "date": d.isoformat(), "employeeName": name, "group": group,
                "remarks": remarks.strip(), **{k: int(v) for k, v in vals.items()}}
@@ -591,7 +602,6 @@ except Exception as exc:  # noqa: BLE001
     store_error = str(exc)
 
 employees, all_records, targets = state["employees"], state["records"], state["productTargets"]
-custom_targets = state["customTargets"]
 emp_by_id = {e["id"]: e for e in employees}
 emp_names = [e["name"] for e in employees]
 
@@ -681,92 +691,74 @@ with tab_sum:
         target = core.num(targets.get(key))
         real = totals[key]
         rate = core.product_achievement(real, target)
-        remain = ("Target tercapai 🎉" if real >= target else f"Kurang {fmt_num(target - real)} lagi")
+        remain = ("Target tercapai 🎉" if real >= target
+                  else f"Kurang {core.fmt_value(key, target - real, short=False)} lagi")
+        chip = ("Rupiah · " if core.is_rupiah(key) else "") + f"Bobot {fmt_num(PRODUCT_POINTS[key])}"
         cards += f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>
-            <div class="chip">Bobot {fmt_num(PRODUCT_POINTS[key])}</div></div>
-          <div class="main">{fmt_num(real)} <span>/ {fmt_num(target)}</span></div>
-          <div class="hint">Realisasi / Target Cabang · {remain}</div>
+            <div class="chip">{chip}</div></div>
+          <div class="main">{esc(core.fmt_value(key, real))} <span>/ {esc(core.fmt_value(key, target))}</span></div>
+          <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
           <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}</div>
           {bar(rate)}
         </div>"""
     md(f'<div class="cards3">{cards}</div>')
 
-    if custom_targets:
-        section("Target Tambahan", "Realisasi diisi manual lewat panel “Kelola Target Tambahan” di bawah")
-        cards = ""
-        for c in custom_targets:
-            is_rp = c["unit"] == "rupiah"
-            real, target = core.num(c["realization"]), core.num(c["target"])
-            f_short, f_full = (core.fmt_rp_short, core.fmt_rp) if is_rp else (fmt_num, fmt_num)
-            rate = core.product_achievement(real, target)
-            remain = "Target tercapai 🎉" if real >= target else f"Kurang {f_full(target - real)} lagi"
-            cards += f"""
-            <div class="ptc {core.status_class(rate)}">
-              <div class="row"><div class="label">{esc(c['name'].upper())}</div>
-                <div class="chip">{"Rupiah" if is_rp else "Jumlah"}</div></div>
-              <div class="main">{esc(f_short(real))} <span>/ {esc(f_short(target))}</span></div>
-              <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
-              <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}</div>
-              {bar(rate)}
-            </div>"""
-        md(f'<div class="cards3">{cards}</div>')
-
     with st.expander("⚙️ Ubah Target Cabang per Produk"):
         md("""<div class="note">Target cabang wajib lebih dari 0 dan tersimpan otomatis begitu angka diubah.
         Produk Kopra bernilai 2 poin per akuisisi.</div>""")
-        for row_keys in (PRODUCT_KEYS[0:3], PRODUCT_KEYS[3:6], PRODUCT_KEYS[6:9]):
+        for i in range(0, len(PRODUCT_KEYS), 3):
             cols = st.columns(3)
-            for col, key in zip(cols, row_keys):
-                col.number_input(f"{PRODUCT_LABELS[key]} (bobot {fmt_num(PRODUCT_POINTS[key])})",
-                                 min_value=1, step=1, value=int(core.num(targets.get(key))),
-                                 key=f"tgt_{key}", on_change=cb_update_target, args=(key,))
+            for col, key in zip(cols, PRODUCT_KEYS[i:i + 3]):
+                product_input(col, key, f"{core.product_label(key)} (bobot {fmt_num(PRODUCT_POINTS[key])})",
+                              min_value=1, value=int(core.num(targets.get(key))),
+                              key=f"tgt_{key}", on_change=cb_update_target, args=(key,))
 
-    with st.expander("➕ Kelola Target Tambahan (mis. Fee Based Income dalam Rupiah)"):
-        md("""<div class="note">Tambahkan target di luar produk bawaan, misalnya <b>Fee Based Income (FBI)</b> dalam Rupiah.
-        Target dan realisasi diisi manual (tidak menambah poin karyawan). Angka boleh diketik dengan titik,
-        contoh <b>500.000.000</b>.</div>""")
-        with st.form("add_custom", clear_on_submit=True):
+    with st.expander("➕ Kelola Produk (tambah produk baru, mis. Fee Based Income)"):
+        md("""<div class="note">Produk baru langsung muncul di <b>Input Harian</b>, kartu target, leaderboard, dan laporan,
+        sama seperti produk lain. Untuk produk <b>Rupiah</b> (mis. FBI), isi nominal rupiah saat input harian dan
+        target cabang dalam rupiah. <b>Bobot poin</b> = poin karyawan per 1 satuan; isi <b>0</b> bila tidak
+        menambah poin (umumnya untuk produk Rupiah).</div>""")
+        with st.form("add_product", clear_on_submit=True):
             a1, a2 = st.columns([2, 1])
-            c_name = a1.text_input("Nama target", placeholder="Contoh: Fee Based Income (FBI)")
-            c_unit = a2.selectbox("Satuan", ["Rupiah (Rp)", "Jumlah"])
-            b1, b2, b3 = st.columns([1.3, 1.3, 1])
-            c_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
-            c_real = b2.text_input("Realisasi saat ini (boleh kosong)", placeholder="0")
+            p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
+            p_unit = a2.selectbox("Satuan", ["Rupiah (Rp)", "Jumlah"])
+            b1, b2, b3 = st.columns([1.3, 1, 1])
+            p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
+            p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0)
             b3.markdown(spacer(), unsafe_allow_html=True)
-            c_submit = b3.form_submit_button("➕ Tambah", type="primary")
-        if c_submit:
-            name = " ".join((c_name or "").split())
-            tgt = core.parse_amount(c_target)
-            taken = {x.casefold() for x in PRODUCT_LABELS.values()} | {c["name"].casefold() for c in custom_targets}
+            p_submit = b3.form_submit_button("➕ Tambah Produk", type="primary")
+        if p_submit:
+            name = " ".join((p_name or "").split())
+            tgt = core.parse_amount(p_target)
             if not name:
-                st.warning("Nama target wajib diisi.")
-            elif name.casefold() in taken:
-                st.warning(f"Target “{name}” sudah ada.")
+                st.warning("Nama produk wajib diisi.")
+            elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
+                st.warning(f"Produk “{name}” sudah ada.")
             elif tgt <= 0:
                 st.warning("Target cabang harus lebih dari 0.")
             else:
-                state["customTargets"].append({"id": core.uid(), "name": name,
-                                               "unit": "rupiah" if c_unit.startswith("Rupiah") else "jumlah",
-                                               "target": tgt, "realization": core.parse_amount(c_real)})
+                key = "cp_" + core.uid()[3:11]
+                state["customProducts"].append({"key": key, "name": name,
+                                                "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
+                                                "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
+                state["productTargets"][key] = tgt
                 commit(state)
-                flash(f"✅ Target {name} ditambahkan.")
+                flash(f"✅ Produk {name} ditambahkan. Target diubah lewat panel “Ubah Target Cabang per Produk”.")
                 st.rerun()
 
-        for c in custom_targets:
-            cid, pre = c["id"], ("Rp " if c["unit"] == "rupiah" else "")
+        for c in state["customProducts"]:
+            key = c["key"]
             with st.container(border=True):
-                k1, k2, k3, k4, k5 = st.columns([1.6, 1.3, 1.3, 0.8, 0.8])
-                k1.markdown(f"**{c['name']}**  \n{'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'}")
-                k2.text_input(f"Target ({pre.strip() or 'jumlah'})", value=fmt_num(c["target"]), key=f"ct_t_{cid}")
-                k3.text_input(f"Realisasi ({pre.strip() or 'jumlah'})", value=fmt_num(c["realization"]),
-                              key=f"ct_r_{cid}")
+                k1, k2, k3, k4 = st.columns([2, 1, 0.9, 0.9])
+                k1.text_input(f"Nama ({'Rupiah' if c['unit'] == 'rupiah' else 'Jumlah'})", value=c["name"], key=f"cp_n_{key}")
+                k2.number_input("Bobot poin", min_value=0.0, step=0.5, value=float(c["weight"]), key=f"cp_w_{key}")
+                k3.markdown(spacer(), unsafe_allow_html=True)
+                k3.button("💾 Simpan", key=f"cp_save_{key}", on_click=cb_update_product, args=(key,))
                 k4.markdown(spacer(), unsafe_allow_html=True)
-                k4.button("💾 Simpan", key=f"ct_save_{cid}", on_click=cb_update_custom, args=(cid,))
-                k5.markdown(spacer(), unsafe_allow_html=True)
-                if k5.button("🗑️ Hapus", key=f"ct_del_{cid}"):
-                    delete_custom_dialog(cid)
+                if k4.button("🗑️ Hapus", key=f"cp_del_{key}"):
+                    delete_product_dialog(key)
 
 # ----------------------------------------------------------------------------
 # Tab Input Harian
@@ -787,8 +779,8 @@ with tab_in:
                          format_func=lambda g: f"{g} · Target {TARGETS[g]}")
             pcols = st.columns(3)
             for i, key in enumerate(PRODUCT_KEYS):
-                pcols[i % 3].number_input(f"{PRODUCT_LABELS[key]} (×{fmt_num(PRODUCT_POINTS[key])})",
-                                          min_value=0, step=1, key=f"f_{key}")
+                product_input(pcols[i % 3], key, f"{core.product_label(key)} (×{fmt_num(PRODUCT_POINTS[key])})",
+                              key=f"f_{key}")
             st.text_input("Remark / Status", key="f_remarks",
                           placeholder="Contoh: pending dokumen / follow-up ulang")
             draft = {k_: int(ss.get(f"f_{k_}") or 0) for k_ in PRODUCT_KEYS}
@@ -888,10 +880,10 @@ with tab_emp:
         rows.append([
             f'<b>{esc(r["employeeName"])}</b><div class="small">{r["count"]} input</div>',
             f'<span class="gp">{esc(r["group"])}</span>', r["target"],
-            *[fmt_num(r[key]) for key in PRODUCT_KEYS],
+            *[esc(core.fmt_value(key, r[key])) for key in PRODUCT_KEYS],
             f'<b>{fmt_num(r["point"])}</b>', status_pill(r["rate"]),
         ])
-    table(["Nama", "Group", "Target", *[esc(PRODUCT_LABELS[x]) for x in PRODUCT_KEYS], "Base Point", "Achievement"],
+    table(["Nama", "Group", "Target", *[esc(core.product_label(x)) for x in PRODUCT_KEYS], "Base Point", "Achievement"],
           rows, "Belum ada karyawan. Tambahkan lewat form di atas.", 1100)
 
     if employees:
@@ -927,7 +919,7 @@ with tab_det:
 
         df = pd.DataFrame([{
             "Tanggal": r["date"], "Nama": r["employeeName"], "Group": r.get("group", ""),
-            **{PRODUCT_LABELS[key]: int(core.num(r.get(key))) for key in PRODUCT_KEYS},
+            **{core.product_label(key): int(core.num(r.get(key))) for key in PRODUCT_KEYS},
             "Base Point": core.point_of(r),
             "Achievement (%)": round(core.achievement_rate(core.point_of(r), r.get("group", "")), 1),
             "Remark": r.get("remarks") or "",
@@ -991,7 +983,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customTargets")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "customProducts")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")
