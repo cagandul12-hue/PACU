@@ -15,6 +15,7 @@ from datetime import date
 import streamlit as st
 
 import core
+import cards_component
 from core import (GROUPS, PRODUCT_KEYS, PRODUCT_LABELS, PRODUCT_POINTS, TARGETS,
                   fmt_num, fmt_pct)
 
@@ -32,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v8"
+APP_VERSION = "2026-12-08-v9"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -686,15 +687,15 @@ with tab_sum:
 
     section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
     totals = core.product_realization(records)
-    cards = ""
-    for key in PRODUCT_KEYS:
+
+    def product_card(key: str) -> str:
         target = core.num(targets.get(key))
         real = totals[key]
         rate = core.product_achievement(real, target)
         remain = ("Target tercapai 🎉" if real >= target
                   else f"Kurang {core.fmt_value(key, target - real, short=False)} lagi")
         chip = ("Rupiah · " if core.is_rupiah(key) else "") + f"Bobot {fmt_num(PRODUCT_POINTS[key])}"
-        cards += f"""
+        return f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>
             <div class="chip">{chip}</div></div>
@@ -703,7 +704,34 @@ with tab_sum:
           <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}</div>
           {bar(rate)}
         </div>"""
-    md(f'<div class="cards3">{cards}</div>')
+
+    def apply_card_drop(drop) -> bool:
+        """Simpan urutan baru bila kartu baru saja digeser. True = urutan berubah & tersimpan."""
+        if not isinstance(drop, dict) or drop.get("n") == ss.get("_drop_n"):
+            return False
+        ss["_drop_n"] = drop.get("n")
+        new = [k for k in (drop.get("order") or []) if k in PRODUCT_KEYS]
+        if len(new) != len(PRODUCT_KEYS) or set(new) != set(PRODUCT_KEYS) or new == state["productOrder"]:
+            return False
+        state["productOrder"] = new
+        commit(state)
+        return True
+
+    apply_card_drop(ss.get("cards_sortable"))
+    order = [k for k in state["productOrder"] if k in PRODUCT_KEYS]
+    try:
+        ret = cards_component.sortable_cards([{"key": k, "html": product_card(k)} for k in order],
+                                             CSS + theme_css, key="cards_sortable")
+        if apply_card_drop(ret):
+            st.rerun()
+    except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
+        md(f'<div class="cards3">{"".join(product_card(k) for k in order)}</div>')
+    h1, h2 = st.columns([4, 1])
+    h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
+    if h2.button("↺ Reset urutan", key="reset_order"):
+        state["productOrder"] = list(PRODUCT_KEYS)
+        commit(state)
+        st.rerun()
 
     with st.expander("⚙️ Ubah Target Cabang per Produk"):
         md("""<div class="note">Target cabang wajib lebih dari 0 dan tersimpan otomatis begitu angka diubah.

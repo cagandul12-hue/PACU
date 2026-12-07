@@ -494,8 +494,15 @@ def normalize_state(data: dict | None) -> dict:
     records = _as_list(data.get("records"))
     for r in records:
         r.setdefault("id", uid())
+    raw_order = data.get("productOrder")
+    raw_order = list(raw_order.values()) if isinstance(raw_order, dict) else raw_order
+    order = []
+    for k in (raw_order if isinstance(raw_order, list) else []):
+        if k in PRODUCT_KEYS and k not in order:
+            order.append(k)
+    order += [k for k in PRODUCT_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
     return {"employees": employees, "records": records, "productTargets": targets,
-            "customProducts": customs, "lastUpdate": data.get("lastUpdate")}
+            "customProducts": customs, "productOrder": order, "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -560,6 +567,7 @@ class FirebaseStore:
             "records": state["records"] or None,
             "productTargets": state["productTargets"],
             "customProducts": state.get("customProducts") or None,
+            "productOrder": state.get("productOrder") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
