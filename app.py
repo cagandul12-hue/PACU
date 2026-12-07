@@ -32,7 +32,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-07-v6"
+APP_VERSION = "2026-12-07-v7"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -237,7 +237,7 @@ background:rgba(0,85,184,.08);transform:rotate(20deg)}
 .gcard .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
 .gcard .big{font-size:28px;font-weight:900;color:var(--head);letter-spacing:-.5px}
 .gcard .sub{color:var(--gray);font-size:12px;margin:2px 0 10px;line-height:1.5}
-.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
 .ptc{background:var(--card);border:1px solid var(--bd);border-top:5px solid var(--line);border-radius:20px;padding:16px 18px;
 box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;transition:transform .15s}
 .ptc:hover{transform:translateY(-2px)}
@@ -291,8 +291,6 @@ label,.stWidgetLabel p{color:var(--head)!important;font-weight:700!important;fon
 .stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{
 background:linear-gradient(135deg,#062b63,#0055b8);border:none;color:#fff;box-shadow:0 8px 18px rgba(0,85,184,.22)}
 div[data-testid="stExpander"]{background:var(--card);border:1px solid var(--bd)!important;border-radius:16px}
-div[data-testid="stExpander"]{margin-top:26px}
-div[data-testid="stExpander"]+div[data-testid="stExpander"]{margin-top:14px}
 
 /* ===== keterbacaan widget bawaan Streamlit ===== */
 [data-testid="stMainMenu"]{display:none}
