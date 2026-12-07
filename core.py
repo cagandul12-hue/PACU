@@ -51,8 +51,16 @@ _BASE_POINTS = dict(PRODUCT_POINTS)
 _BASE_LABELS = dict(PRODUCT_LABELS)
 PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 
+# Satu kartu produk boleh terdiri dari beberapa "bagian" (mis. Kopra = Ureg + Usak). Setiap bagian punya kolom input
+# sendiri, memakai bobot & satuan kartu induknya, dan realisasi kartu = jumlah seluruh bagiannya.
+PART_PARENT: dict = {}   # kunci bagian -> kunci kartu induk
+PARTS: dict = {}         # kunci kartu -> [kunci bagian]
+PART_NAMES: dict = {}    # kunci bagian -> nama pendek (mis. "Ureg")
+CARD_KEYS = list(PRODUCT_KEYS)   # produk yang tampil sebagai kartu/target (tanpa bagian)
+INPUT_KEYS = list(PRODUCT_KEYS)  # kolom input harian (bagian bila ada, kalau tidak kartunya sendiri)
 
-def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None) -> None:
+
+def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None, parts=None) -> None:
     """Susun ulang katalog: produk bawaan (dengan bobot/nama yang diubah, minus yang dihapus) + produk tambahan."""
     removed = set(removed or [])
     PRODUCT_POINTS.clear(); PRODUCT_LABELS.clear(); PRODUCT_UNITS.clear()
@@ -66,7 +74,36 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
         PRODUCT_POINTS[c["key"]] = c["weight"]
         PRODUCT_LABELS[c["key"]] = c["name"]
         PRODUCT_UNITS[c["key"]] = c["unit"]
+    PART_PARENT.clear(); PARTS.clear(); PART_NAMES.clear()
+    for parent, plist in (parts or {}).items():
+        if parent not in PRODUCT_POINTS:  # induk dihapus -> bagiannya ikut tersembunyi
+            continue
+        for p in plist:
+            pk = p["key"]
+            PRODUCT_POINTS[pk] = PRODUCT_POINTS[parent]
+            PRODUCT_LABELS[pk] = f"{PRODUCT_LABELS[parent]} {p['name']}"
+            PRODUCT_UNITS[pk] = PRODUCT_UNITS[parent]
+            PART_PARENT[pk] = parent
+            PART_NAMES[pk] = p["name"]
+            PARTS.setdefault(parent, []).append(pk)
     PRODUCT_KEYS[:] = list(PRODUCT_POINTS)
+    CARD_KEYS[:] = [k for k in PRODUCT_KEYS if k not in PART_PARENT]
+    INPUT_KEYS[:] = [pk for k in CARD_KEYS for pk in (PARTS.get(k) or [k])]
+
+
+def card_realization(totals: dict, key: str) -> float:
+    """Realisasi kartu = nilai produk itu sendiri (data lama) + jumlah seluruh bagiannya."""
+    return num(totals.get(key)) + sum(num(totals.get(p)) for p in PARTS.get(key, []))
+
+
+def display_keys(records) -> list:
+    """Kolom produk untuk tabel: bagian (atau produk) + kolom induk hanya bila ada data lama di dalamnya."""
+    out = []
+    for k in CARD_KEYS:
+        if k in PARTS and any(num(r.get(k)) for r in records):
+            out.append(k)
+        out += PARTS.get(k) or ([k] if k not in PARTS else [])
+    return out
 
 
 def is_rupiah(key: str) -> bool:
@@ -342,9 +379,9 @@ def product_summary_rows(records, product_targets, start, end):
     filtered = filter_records(records, start, end)
     totals = product_realization(filtered)
     rows = [["Product", "Target", "Realization", "AchievementPercent", "PeriodStart", "PeriodEnd"]]
-    for k in PRODUCT_KEYS:
+    for k in CARD_KEYS:
         target = num(product_targets.get(k))
-        real = totals[k]
+        real = card_realization(totals, k)
         rows.append([product_label(k), target, real,
                      round(product_achievement(real, target), 2), start, end])
     return rows
@@ -507,6 +544,21 @@ def normalize_state(data: dict | None) -> dict:
             removed.append(k)
     if len(removed) >= len(_BASE_POINTS) and not customs:
         removed = removed[:-1]  # minimal harus ada satu produk
+    parts = {}  # bagian tiap kartu (mis. Kopra -> Ureg, Usak)
+    raw_pt = data.get("productParts") if isinstance(data.get("productParts"), dict) else {}
+    valid_parents = set(_BASE_POINTS) | {c["key"] for c in customs}
+    used_pk = set()
+    for parent, lst in raw_pt.items():
+        if parent not in valid_parents:
+            continue
+        out, seen_n = [], set()
+        for p in _as_list(lst):
+            nm, pk = _clean_name(p.get("name")), str(p.get("key") or "")
+            if not nm or not pk.startswith("pt_") or pk in used_pk or nm.casefold() in seen_n:
+                continue
+            used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm})
+        if out:
+            parts[parent] = out
     names, used = {}, {c["name"].casefold() for c in customs}
     raw_n = data.get("productNames") if isinstance(data.get("productNames"), dict) else {}
     for k, base in _BASE_LABELS.items():
@@ -514,10 +566,10 @@ def normalize_state(data: dict | None) -> dict:
         if nm and nm != base and nm.casefold() not in used:
             names[k] = nm
             used.add(nm.casefold())
-    apply_catalog(customs, weights, names, removed)
+    apply_catalog(customs, weights, names, removed, parts)
 
     targets = dict(DEFAULT_PRODUCT_TARGETS)
-    for k in list(PRODUCT_KEYS) + removed:
+    for k in list(CARD_KEYS) + removed:
         v = num(raw.get(k)) or num(legacy.get(k))
         if v > 0:
             targets[k] = int(v) if v % 1 == 0 else v
@@ -533,12 +585,12 @@ def normalize_state(data: dict | None) -> dict:
     raw_order = list(raw_order.values()) if isinstance(raw_order, dict) else raw_order
     order = []
     for k in (raw_order if isinstance(raw_order, list) else []):
-        if k in PRODUCT_KEYS and k not in order:
+        if k in CARD_KEYS and k not in order:
             order.append(k)
-    order += [k for k in PRODUCT_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
+    order += [k for k in CARD_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
     return {"employees": employees, "records": records, "productTargets": targets,
             "customProducts": customs, "productWeights": weights, "productNames": names,
-            "removedProducts": removed, "productOrder": order,
+            "removedProducts": removed, "productOrder": order, "productParts": parts,
             "lastUpdate": data.get("lastUpdate")}
 
 
@@ -608,6 +660,7 @@ class FirebaseStore:
             "productWeights": state.get("productWeights") or None,
             "productNames": state.get("productNames") or None,
             "removedProducts": state.get("removedProducts") or None,
+            "productParts": state.get("productParts") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
