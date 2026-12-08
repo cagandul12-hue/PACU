@@ -490,20 +490,49 @@ def cb_save_record(force_no_emp: bool = False) -> None:
     flash(f"✅ Tersimpan: {emp_label(rec['employeeName'])} · {fmt_num(core.point_of(rec))} poin")
 
 
-def parse_part_names(text) -> list[str]:
-    """'Ureg, Usak' -> ['Ureg', 'Usak'] (dipisah koma/titik koma/baris baru, tanpa duplikat)."""
-    out, seen = [], set()
-    for chunk in str(text or "").replace(";", ",").replace("\n", ",").split(","):
-        nm = " ".join(chunk.split())
-        if nm and nm.casefold() not in seen:
-            seen.add(nm.casefold())
-            out.append(nm)
-    return out
-
-
 def new_part(name: str, weight=None) -> dict:
     """Bagian baru; weight kosong = ikut bobot kartu induk."""
     return {"key": "pt_" + core.uid()[3:11], "name": name, "weight": weight}
+
+
+def cb_add_part_row(prefix: str) -> None:
+    ss = st.session_state
+    ss[f"{prefix}_seq"] = ss.get(f"{prefix}_seq", 0) + 1
+    ss.setdefault(f"{prefix}_rows", []).append(ss[f"{prefix}_seq"])
+
+
+def cb_del_part_row(prefix: str, rid: int) -> None:
+    ss = st.session_state
+    ss[f"{prefix}_rows"] = [r for r in ss.get(f"{prefix}_rows", []) if r != rid]
+    for sfx in ("n", "t", "w"):
+        ss.pop(f"{prefix}_{sfx}_{rid}", None)
+
+
+def clear_part_rows(prefix: str) -> None:
+    """Buang semua baris bagian sementara (belum disimpan) milik form dengan prefix ini."""
+    ss = st.session_state
+    for k in [k for k in ss if str(k).startswith(prefix + "_")]:
+        del ss[k]
+
+
+def new_part_rows(prefix: str, unit_lbl: str, step: int, def_t, def_w) -> list[tuple]:
+    """Baris bagian baru yang bisa ditambah/dibuang bebas sebelum disimpan. Mengembalikan [(nama, target, bobot)]."""
+    ss = st.session_state
+    out = []
+    for rid in list(ss.get(f"{prefix}_rows", [])):
+        with st.container(border=True):
+            r1, r2 = st.columns([5, 1], vertical_alignment="bottom")
+            pn = r1.text_input("Nama bagian", key=f"{prefix}_n_{rid}", placeholder="Contoh: Ureg")
+            r2.button("🗑️", key=f"{prefix}_x_{rid}", help="Buang bagian ini",
+                      on_click=cb_del_part_row, args=(prefix, rid))
+            r3, r4 = st.columns(2)
+            pt = r3.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
+                                 value=max(1, int(core.num(def_t))), key=f"{prefix}_t_{rid}")
+            pw = r4.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
+                                 value=float(core.num(def_w)), key=f"{prefix}_w_{rid}")
+        out.append((" ".join((pn or "").split()), int(pt), pw))
+    st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_add_part_row, args=(prefix,))
+    return out
 
 
 def parts_label_clash(parent_label: str, names: list[str], own_keys=()) -> str | None:
@@ -574,7 +603,7 @@ def edit_product_dialog(key: str) -> None:
     name = st.text_input("Nama produk", value=PRODUCT_LABELS[key], key=f"ep_n_{key}")
     part_keys = list(core.PARTS.get(key, []))
     weight = target = 0
-    parts_txt = new_txt = ""
+    new_rows = []
     edits = {}
     if part_keys:
         st.markdown("**Bagian produk** · tiap bagian punya target dan bobot sendiri")
@@ -589,22 +618,23 @@ def edit_product_dialog(key: str) -> None:
                 pw = r4.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
                                      value=float(PRODUCT_POINTS[pk]), key=f"ep_pw_{pk}")
                 edits[pk] = (pn, pt, pw, pdel)
-        new_txt = st.text_input("Tambah bagian baru (opsional)", key=f"ep_pnew_{key}",
-                                placeholder="Contoh: Usak (pisahkan dengan koma bila lebih dari satu)")
-        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bagian baru memakai target dan "
-                   "bobot kartu ini terlebih dulu, lalu bisa diubah. Menghapus bagian menyembunyikan datanya dari "
-                   "hitungan (data di database tidak dihapus). Menghapus semua bagian mengembalikan kartu ke satu blok.")
+        new_rows = new_part_rows(f"epn_{key}", unit_lbl, step,
+                                 state["productTargets"].get(key), PRODUCT_POINTS[key])
+        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Tambahkan sebanyak yang diperlukan, "
+                   "lalu tekan Simpan sekali. Menghapus bagian menyembunyikan datanya dari hitungan "
+                   "(data di database tidak dihapus). Menghapus semua bagian mengembalikan kartu ke satu blok.")
     else:
         c1, c2 = st.columns(2)
         weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
                                  value=float(PRODUCT_POINTS[key]), key=f"ep_w_{key}")
         target = c2.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
                                  value=max(1, int(core.num(state["productTargets"].get(key)))), key=f"ep_t_{key}")
-        parts_txt = st.text_input("Pecah menjadi beberapa bagian (opsional)", key=f"ep_p_{key}",
-                                  placeholder="Contoh: Ureg, Usak (pisahkan dengan koma)")
         st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bobot = poin karyawan per 1 satuan "
-                   "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama. "
-                   "Bila dipecah, tiap bagian mulai dengan target dan bobot ini, lalu bisa diubah sendiri-sendiri.")
+                   "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama.")
+        st.markdown("**Bagian produk (opsional)**")
+        st.caption("Pecah kartu ini menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan target dan bobot "
+                   "sendiri. Tambahkan sebanyak yang diperlukan, lalu tekan Simpan sekali.")
+        new_rows = new_part_rows(f"epn_{key}", unit_lbl, step, target, weight)
     b1, b2 = st.columns(2)
     if b1.button("Simpan", type="primary", key=f"ep_ok_{key}"):
         nm = " ".join((name or "").split())
@@ -621,15 +651,14 @@ def edit_product_dialog(key: str) -> None:
             kept.append({"key": pk, "name": pn, "weight": int(pw) if pw % 1 == 0 else round(pw, 2), "_t": int(pt)})
         base_w = core.num(PRODUCT_POINTS[key])
         base_t = int(core.num(state["productTargets"].get(key))) or 1
-        if part_keys:
-            added = [new_part(n, int(base_w) if base_w % 1 == 0 else base_w) for n in parse_part_names(new_txt)]
-            for p in added:
-                p["_t"] = base_t
-        else:
-            added = [new_part(n, int(weight) if weight % 1 == 0 else round(weight, 2))
-                     for n in parse_part_names(parts_txt)]
-            for p in added:
-                p["_t"] = int(target)
+        added = []
+        for pn, pt, pw in new_rows:
+            if not pn:
+                errs.append("Nama bagian baru belum diisi (isi namanya atau buang barisnya dengan tombol 🗑️).")
+                continue
+            p = new_part(pn, int(pw) if pw % 1 == 0 else round(pw, 2))
+            p["_t"] = pt
+            added.append(p)
         final = kept + added
         names_cf = [p["name"].casefold() for p in final]
         clash = parts_label_clash(nm, [p["name"] for p in final], own_keys=own)
@@ -661,9 +690,11 @@ def edit_product_dialog(key: str) -> None:
                 set_product_weight(state, key, weight)
                 state["productTargets"][key] = int(target)
             commit(state)
+            clear_part_rows(f"epn_{key}")
             flash(f"✅ Produk {nm} diperbarui.")
             st.rerun()
     if b2.button("Batal", key=f"ep_no_{key}"):
+        clear_part_rows(f"epn_{key}")
         st.rerun()
 
 
@@ -681,45 +712,57 @@ def render_add_panel(state: dict) -> None:
         st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
                    "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
                    "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
-        with st.form("add_product_form", clear_on_submit=False, border=False):
-            a1, a2 = st.columns([2, 1])
-            p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
-            p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"])
-            p_parts = st.text_input("Bagian produk (opsional)", placeholder="Contoh: Ureg, Usak (pisahkan dengan koma)",
-                                    help="Bila diisi, kartu terdiri dari beberapa blok (bagian) dengan kolom input, target, dan bobot "
-                                         "masing-masing. Target dan bobot di bawah menjadi nilai awal tiap bagian.")
-            b1, b2 = st.columns(2)
-            p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
-            p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g")
-            c1, c2, _ = st.columns([1.2, 1, 3])
-            ok = c1.form_submit_button("Tambah Produk", type="primary")
-            cancel = c2.form_submit_button("Batal")
+        a1, a2 = st.columns([2, 1])
+        p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)", key="ap_name")
+        p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"], key="ap_unit")
+        b1, b2 = st.columns(2)
+        p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key="ap_target")
+        p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key="ap_weight")
+        st.markdown("**Bagian produk (opsional)**")
+        st.caption("Pecah kartu menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan target dan bobot "
+                   "sendiri. Klik ＋ Tambah bagian sebanyak yang diperlukan, lalu tekan Tambah Produk sekali. "
+                   "Bila ada bagian, target dan bobot di atas hanya menjadi nilai awal tiap bagian.")
+        rupiah_new = p_unit.startswith("Rupiah")
+        tgt = core.parse_amount(p_target)
+        rows = new_part_rows("apn", " (Rp)" if rupiah_new else "", 1_000_000 if rupiah_new else 1,
+                             tgt or 1, p_weight)
+        c1, c2, _ = st.columns([1.2, 1, 3])
+        ok = c1.button("Tambah Produk", type="primary", key="ap_ok")
+        cancel = c2.button("Batal", key="ap_cancel")
         if cancel:
+            clear_part_rows("apn")
+            for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight"):
+                st.session_state.pop(k_, None)
             st.session_state["show_add"] = False
             st.rerun()
         if ok:
             name = " ".join((p_name or "").split())
-            tgt = core.parse_amount(p_target)
+            part_names = [r[0] for r in rows]
             if not name:
                 st.warning("Nama produk wajib diisi.")
             elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
                 st.warning(f"Produk “{name}” sudah ada.")
-            elif tgt <= 0:
+            elif not rows and tgt <= 0:
                 st.warning("Target cabang harus lebih dari 0 (contoh: 74 atau 500.000.000).")
-            elif parts_label_clash(name, parse_part_names(p_parts)):
-                st.warning(f"Bagian “{parts_label_clash(name, parse_part_names(p_parts))}” bentrok dengan nama produk lain.")
+            elif any(not n for n in part_names):
+                st.warning("Nama bagian belum diisi (isi namanya atau buang barisnya dengan tombol 🗑️).")
+            elif len({n.casefold() for n in part_names}) != len(part_names):
+                st.warning("Nama bagian tidak boleh kembar dalam satu produk.")
+            elif parts_label_clash(name, part_names):
+                st.warning(f"Bagian “{parts_label_clash(name, part_names)}” bentrok dengan nama produk lain.")
             else:
                 key = "cp_" + core.uid()[3:11]
                 pw_ = int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)
-                plist = [new_part(n, pw_) for n in parse_part_names(p_parts)]
-                if plist:
+                if rows:
+                    plist = []
+                    for n, t_, w_ in rows:
+                        p = new_part(n, int(w_) if w_ % 1 == 0 else round(w_, 2))
+                        plist.append(p)
+                        state["productTargets"][p["key"]] = t_
                     state["productParts"][key] = plist
-                    for p in plist:
-                        state["productTargets"][p["key"]] = tgt
                 state["customProducts"].append({"key": key, "name": name,
-                                                "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
-                                                "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
-                state["productTargets"][key] = tgt
+                                                "unit": "rupiah" if rupiah_new else "jumlah", "weight": pw_})
+                state["productTargets"][key] = tgt if tgt > 0 else 1
                 state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
                 try:
                     commit(state)
@@ -731,6 +774,9 @@ def render_add_panel(state: dict) -> None:
                     st.error("Produk terkirim tetapi tidak terbaca kembali dari penyimpanan. "
                              "Cek kotak “🔧 Cek koneksi penyimpanan” di bagian bawah halaman.")
                     return
+                clear_part_rows("apn")
+                for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight"):
+                    st.session_state.pop(k_, None)
                 st.session_state["show_add"] = False
                 flash(f"✅ Produk {name} ditambahkan.")
                 st.rerun()
@@ -943,6 +989,8 @@ with tab_sum:
         section("Target & Realisasi Produk", "Realisasi dihitung dari seluruh input pada periode terpilih")
     if hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
         ss["show_add"] = not ss.get("show_add", False)
+        if not ss["show_add"]:
+            clear_part_rows("apn")
     if ss.get("show_add"):
         render_add_panel(state)
     totals = core.product_realization(records)
@@ -991,6 +1039,7 @@ with tab_sum:
         if action in ("edit", "delete") and pkey in core.CARD_KEYS:
             for part in ("n", "w", "t", "p"):
                 ss.pop(f"ep_{part}_{pkey}", None)  # form edit selalu mulai dari data tersimpan
+            clear_part_rows(f"epn_{pkey}")
             (edit_product_dialog if action == "edit" else delete_product_dialog)(pkey)
             return False
         new = [k for k in (ev.get("order") or []) if k in core.CARD_KEYS]
