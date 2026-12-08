@@ -56,11 +56,15 @@ PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 PART_PARENT: dict = {}   # kunci bagian -> kunci kartu induk
 PARTS: dict = {}         # kunci kartu -> [kunci bagian]
 PART_NAMES: dict = {}    # kunci bagian -> nama pendek (mis. "Ureg")
+WEIGHT_HISTORY: dict = {}  # {"YYYY-MM": {kunci: bobot}} bobot berlaku mulai bulan tsb (sampai ada perubahan berikutnya)
+PART_INHERIT: set = set()  # bagian tanpa bobot sendiri (ikut bobot kartu induk)
+_W_CACHE: dict = {}
 CARD_KEYS = list(PRODUCT_KEYS)   # produk yang tampil sebagai kartu/target (tanpa bagian)
 INPUT_KEYS = list(PRODUCT_KEYS)  # kolom input harian (bagian bila ada, kalau tidak kartunya sendiri)
 
 
-def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None, parts=None) -> None:
+def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None, parts=None,
+                  weight_history=None) -> None:
     """Susun ulang katalog: produk bawaan (dengan bobot/nama yang diubah, minus yang dihapus) + produk tambahan."""
     removed = set(removed or [])
     PRODUCT_POINTS.clear(); PRODUCT_LABELS.clear(); PRODUCT_UNITS.clear()
@@ -74,7 +78,9 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
         PRODUCT_POINTS[c["key"]] = c["weight"]
         PRODUCT_LABELS[c["key"]] = c["name"]
         PRODUCT_UNITS[c["key"]] = c["unit"]
-    PART_PARENT.clear(); PARTS.clear(); PART_NAMES.clear()
+    PART_PARENT.clear(); PARTS.clear(); PART_NAMES.clear(); PART_INHERIT.clear(); _W_CACHE.clear()
+    WEIGHT_HISTORY.clear()
+    WEIGHT_HISTORY.update({m: dict(d) for m, d in (weight_history or {}).items()})
     for parent, plist in (parts or {}).items():
         if parent not in PRODUCT_POINTS:  # induk dihapus -> bagiannya ikut tersembunyi
             continue
@@ -82,6 +88,8 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
             pk = p["key"]
             pw = p.get("weight")  # bobot sendiri; kosong -> ikut bobot kartu induk
             PRODUCT_POINTS[pk] = pw if pw is not None else PRODUCT_POINTS[parent]
+            if pw is None:
+                PART_INHERIT.add(pk)
             PRODUCT_LABELS[pk] = f"{PRODUCT_LABELS[parent]} {p['name']}"
             PRODUCT_UNITS[pk] = PRODUCT_UNITS[parent]
             PART_PARENT[pk] = parent
@@ -163,12 +171,44 @@ def target_of(group: str) -> int:
     return TARGETS.get(group, 0)
 
 
+def month_of(d: Any) -> str:
+    """'2026-12-08' / date -> '2026-12'."""
+    return str(d or "")[:7]
+
+
+def weights_at(month: str) -> dict:
+    """Bobot seluruh produk yang berlaku pada bulan tertentu (riwayat bobot berlaku mulai bulan perubahan)."""
+    if not month:
+        return PRODUCT_POINTS
+    w = _W_CACHE.get(month)
+    if w is None:
+        w = dict(PRODUCT_POINTS)
+        done = set()
+        for m in sorted(WEIGHT_HISTORY):
+            if m <= month:
+                for k, v in WEIGHT_HISTORY[m].items():
+                    if k in w:
+                        w[k] = v
+                        done.add(k)
+        for pk in PART_INHERIT:  # bagian tanpa bobot sendiri mengikuti induknya pada bulan itu
+            if pk not in done and PART_PARENT.get(pk) in w:
+                w[pk] = w[PART_PARENT[pk]]
+        _W_CACHE[month] = w
+    return w
+
+
+def weight_for(key: str, month: str) -> float:
+    return weights_at(month).get(key, PRODUCT_POINTS.get(key, 0))
+
+
 def point_of(record: dict) -> float:
-    return sum(num(record.get(k)) * w for k, w in PRODUCT_POINTS.items())
+    """Poin satu input, memakai bobot yang berlaku pada bulan tanggal input (tanpa tanggal: bobot dasar)."""
+    w = weights_at(month_of(record.get("date")))
+    return sum(num(record.get(k)) * wt for k, wt in w.items())
 
 
-def achievement_rate(point: float, group: str) -> float:
-    target = target_of(group)
+def achievement_rate(point: float, group: str, months: int = 1) -> float:
+    target = target_of(group) * max(1, months)
     return (point / target) * 100 if target else 0.0
 
 
@@ -280,41 +320,43 @@ def filter_records(records, start=None, end=None, group=None, employee=None):
     return out
 
 
-def _blank_row(name: str, group: str) -> dict:
-    row = {"employeeName": name, "group": group, "target": target_of(group),
+def _blank_row(name: str, group: str, months: int = 1) -> dict:
+    row = {"employeeName": name, "group": group, "target": target_of(group) * months,
            "count": 0, "point": 0.0, "rate": 0.0}
     row.update({k: 0.0 for k in PRODUCT_KEYS})
     return row
 
 
-def aggregate_by_employee(employees, records, include_empty=False):
+def aggregate_by_employee(employees, records, include_empty=False, months: int = 1):
+    """months = jumlah bulan pada periode; target poin karyawan (per bulan, tetap) dikalikan jumlah bulan."""
+    months = max(1, int(months))
     rows: dict[str, dict] = {}
     for emp in employees:
-        rows[emp["name"]] = _blank_row(emp["name"], emp.get("group", ""))
+        rows[emp["name"]] = _blank_row(emp["name"], emp.get("group", ""), months)
     for r in records:
         name = r.get("employeeName", "")
         if not name:  # input tanpa karyawan: dihitung di realisasi produk, tidak masuk rekap/leaderboard karyawan
             continue
         if name not in rows:
-            rows[name] = _blank_row(name, r.get("group", ""))
+            rows[name] = _blank_row(name, r.get("group", ""), months)
         row = rows[name]
         # Sama seperti web asli: group = group pada input terakhir (urutan simpan).
         row["group"] = r.get("group") or row["group"]
-        row["target"] = target_of(row["group"])
+        row["target"] = target_of(row["group"]) * months
         for k in PRODUCT_KEYS:
             row[k] += num(r.get(k))
+        row["point"] += point_of(r)  # per input, agar bobot tiap bulan benar
         row["count"] += 1
     result = []
     for row in rows.values():
-        row["point"] = point_of(row)
-        row["rate"] = achievement_rate(row["point"], row["group"])
+        row["rate"] = achievement_rate(row["point"], row["group"], months)
         if include_empty or row["count"] > 0:
             result.append(row)
     result.sort(key=lambda x: (-x["rate"], -x["point"], x["employeeName"].lower()))
     return result
 
 
-PERIOD_PRESETS = ["Semua waktu", "Hari ini", "7 hari terakhir", "Bulan ini", "Bulan lalu", "Kustom"]
+PERIOD_PRESETS = ["Bulan ini", "Per bulan", "Per tahun", "Hari ini", "7 hari terakhir", "Bulan lalu", "Semua waktu", "Kustom"]
 
 
 def period_range(preset: str, today: date | None = None, custom=(None, None)):
@@ -329,21 +371,70 @@ def period_range(preset: str, today: date | None = None, custom=(None, None)):
     if preset == "Bulan lalu":
         last = today.replace(day=1) - timedelta(days=1)
         return last.replace(day=1), last
-    if preset == "Kustom":
+    if preset in ("Kustom", "Per bulan", "Per tahun"):
         return custom
     return None, None
 
 
-def group_summary(employees, records) -> list[dict]:
+def month_range(ym: str) -> tuple:
+    """'2026-12' -> (date(2026,12,1), date(2026,12,31))."""
+    y, m = int(ym[:4]), int(ym[5:7])
+    first = date(y, m, 1)
+    nxt = date(y + (m == 12), m % 12 + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+def months_between(start: date, end: date) -> list:
+    """Daftar bulan 'YYYY-MM' dari bulan start sampai bulan end (inklusif)."""
+    out, y, m = [], start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out or [f"{start.year:04d}-{start.month:02d}"]
+
+
+def months_in_period(start, end, records=None, today: date | None = None) -> list:
+    """Bulan-bulan yang tercakup periode. Semua waktu: dari bulan data pertama sampai bulan ini."""
+    today = today or today_local()
+    if not start:
+        ds = sorted(r["date"] for r in records or [] if r.get("date"))
+        start = date.fromisoformat(ds[0]) if ds else today
+        end = max(today, date.fromisoformat(ds[-1])) if ds else today
+    end = end or today
+    if end < start:
+        end = start
+    return months_between(start, end)
+
+
+def targets_at(state: dict, month: str) -> dict:
+    """Target produk yang berlaku pada bulan tertentu: target dasar + perubahan terakhir sampai bulan itu."""
+    t = dict(state["productTargets"])
+    hist = state.get("targetHistory") or {}
+    for m in sorted(hist):
+        if m <= month:
+            t.update(hist[m])
+    return t
+
+
+def period_targets(state: dict, months: list) -> dict:
+    """Target produk untuk suatu periode = jumlah target tiap bulan yang tercakup."""
+    total: dict = {}
+    for m in months:
+        for k, v in targets_at(state, m).items():
+            total[k] = total.get(k, 0) + num(v)
+    return {k: (int(v) if v % 1 == 0 else v) for k, v in total.items()}
+
+
+def group_summary(employees, records, months: int = 1) -> list[dict]:
     """Ringkasan per group: jumlah karyawan, yang aktif, total poin, rata-rata achievement."""
-    rows = aggregate_by_employee(employees, records, include_empty=True)
+    rows = aggregate_by_employee(employees, records, include_empty=True, months=months)
     out = []
     for g in GROUPS:
         members = [r for r in rows if r["group"] == g]
         active = [r for r in members if r["count"] > 0]
         out.append({
             "group": g,
-            "target": target_of(g),
+            "target": target_of(g) * max(1, int(months)),
             "members": len(members),
             "active": len(active),
             "points": sum(r["point"] for r in members),
@@ -353,15 +444,15 @@ def group_summary(employees, records) -> list[dict]:
     return out
 
 
-def employee_progress(employees, records, name: str) -> dict | None:
-    for r in aggregate_by_employee(employees, records, include_empty=True):
+def employee_progress(employees, records, name: str, months: int = 1) -> dict | None:
+    for r in aggregate_by_employee(employees, records, include_empty=True, months=months):
         if r["employeeName"] == name:
             return r
     return None
 
 
-def kpis(employees, records) -> dict:
-    rows = aggregate_by_employee(employees, records, False)
+def kpis(employees, records, months: int = 1) -> dict:
+    rows = aggregate_by_employee(employees, records, False, months)
     total_point = sum(point_of(r) for r in records)
     avg = sum(r["rate"] for r in rows) / len(rows) if rows else 0.0
     return {
@@ -388,9 +479,9 @@ def product_summary_rows(records, product_targets, start, end):
     return rows
 
 
-def leaderboard_rows(employees, records, start, end, group=None, employee=None):
+def leaderboard_rows(employees, records, start, end, group=None, employee=None, months: int = 1):
     filtered = filter_records(records, start, end, group, employee)
-    ranking = aggregate_by_employee(employees, filtered, False)
+    ranking = aggregate_by_employee(employees, filtered, False, months)
     rows = [["Rank", "Name", "Group", "Target", "BasePoint", "AchievementPercent",
              "Status", "PeriodStart", "PeriodEnd"]]
     for i, r in enumerate(ranking, 1):
@@ -414,9 +505,12 @@ def detail_rows(records, start, end):
 
 def build_report_sheets(state, start, end, datasets, group=None, employee=None):
     employees, records = state["employees"], state["records"]
+    s_d = date.fromisoformat(start) if start else None
+    e_d = date.fromisoformat(end) if end else None
+    months = months_in_period(s_d, e_d, records)
     builders = {
-        "ProductSummary": lambda: product_summary_rows(records, state["productTargets"], start, end),
-        "Leaderboard": lambda: leaderboard_rows(employees, records, start, end, group, employee),
+        "ProductSummary": lambda: product_summary_rows(records, period_targets(state, months), start, end),
+        "Leaderboard": lambda: leaderboard_rows(employees, records, start, end, group, employee, len(months)),
         "DailyInputs": lambda: detail_rows(records, start, end),
     }
     return [{"sheetName": d, "title": EXPORT_DATASETS[d], "rows": builders[d]()}
@@ -568,6 +662,30 @@ def normalize_state(data: dict | None) -> dict:
             used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm, "weight": pw})
         if out:
             parts[parent] = out
+    all_keys = set(_BASE_POINTS) | {c["key"] for c in customs} | used_pk  # kunci yang boleh punya riwayat
+
+    def _month_dict(raw_h, positive):
+        out = {}
+        for mth, d in (raw_h.items() if isinstance(raw_h, dict) else []):
+            if not (isinstance(mth, str) and len(mth) == 7 and mth[4] == "-" and mth[:4].isdigit() and mth[5:].isdigit()):
+                continue
+            row = {}
+            for k, v in (d.items() if isinstance(d, dict) else []):
+                if k not in all_keys:
+                    continue
+                try:
+                    f = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if f != f or f < 0 or (positive and f <= 0):
+                    continue
+                row[k] = int(f) if f % 1 == 0 else round(f, 2)
+            if row:
+                out[mth] = row
+        return out
+
+    target_history = _month_dict(data.get("targetHistory"), True)
+    weight_history = _month_dict(data.get("weightHistory"), False)
     names, used = {}, {c["name"].casefold() for c in customs}
     raw_n = data.get("productNames") if isinstance(data.get("productNames"), dict) else {}
     for k, base in _BASE_LABELS.items():
@@ -575,7 +693,7 @@ def normalize_state(data: dict | None) -> dict:
         if nm and nm != base and nm.casefold() not in used:
             names[k] = nm
             used.add(nm.casefold())
-    apply_catalog(customs, weights, names, removed, parts)
+    apply_catalog(customs, weights, names, removed, parts, weight_history)
 
     targets = dict(DEFAULT_PRODUCT_TARGETS)
     for k in list(CARD_KEYS) + removed:
@@ -602,7 +720,7 @@ def normalize_state(data: dict | None) -> dict:
     order += [k for k in CARD_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
     return {"employees": employees, "records": records, "productTargets": targets,
             "customProducts": customs, "productWeights": weights, "productNames": names,
-            "removedProducts": removed, "productOrder": order, "productParts": parts,
+            "removedProducts": removed, "productOrder": order, "productParts": parts, "targetHistory": target_history, "weightHistory": weight_history,
             "lastUpdate": data.get("lastUpdate")}
 
 
@@ -673,6 +791,8 @@ class FirebaseStore:
             "productNames": state.get("productNames") or None,
             "removedProducts": state.get("removedProducts") or None,
             "productParts": state.get("productParts") or None,
+            "targetHistory": state.get("targetHistory") or None,
+            "weightHistory": state.get("weightHistory") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
