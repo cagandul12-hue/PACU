@@ -33,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v11"
+APP_VERSION = "2026-12-08-v12"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -265,6 +265,16 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .sub-name:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--blue)}
 .ptc .sub+.sub .sub-name{margin-top:0}
 .ptc .sub .main{margin-top:6px}
+.ptc .ptotal{margin:8px 0 2px;font-size:13px;font-weight:800;color:var(--gray);letter-spacing:.2px}
+.ptc .ptotal b{color:var(--head);font-weight:900}
+.ptc .ptotal.green b{color:var(--green)}.ptc .ptotal.orange b{color:var(--orange)}.ptc .ptotal.red b{color:var(--red)}
+.mnav-title{font-size:30px;font-weight:900;color:var(--head);text-align:center;line-height:1.15;letter-spacing:-.4px}
+.mnav-sub{color:var(--gray);font-size:12px;text-align:center;margin-top:2px}
+[data-testid="stHorizontalBlock"]:has(.mnav-mark){flex-wrap:nowrap!important;align-items:center!important;gap:.5rem!important}
+[data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="stColumn"],
+[data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]{min-width:0!important;width:auto!important;flex:0 0 auto!important}
+[data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="stColumn"]:nth-child(2),
+[data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]:nth-child(2){flex:1 1 auto!important}
 .ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
@@ -746,6 +756,89 @@ def edit_product_dialog(key: str, month: str) -> None:
         st.rerun()
 
 
+def cb_goto_month(preset_name: str, month: str | None = None) -> None:
+    """Tombol ◀ ▶ / Bulan ini: ubah filter Periode. Dijalankan sebelum halaman digambar ulang."""
+    ss = st.session_state
+    ss["p_preset"] = preset_name
+    if month:
+        ss["p_month"] = month
+
+
+def cb_bt_copy(month: str) -> None:
+    """Tombol 'Salin dari bulan lalu': isi ulang tabel dengan nilai bulan sebelumnya."""
+    ss = st.session_state
+    ss["bt_copy"] = month
+    ss["bt_ver"] = ss.get("bt_ver", 0) + 1
+
+
+def _editor_width_kw() -> dict:
+    try:
+        stretch = "stretch" in str(inspect.signature(st.data_editor))
+    except (TypeError, ValueError):
+        stretch = False
+    return {"width": "stretch"} if stretch else {"use_container_width": True}
+
+
+@st.dialog("Atur Target Bulanan", width="large")
+def bulk_target_dialog(month_opts: list) -> None:
+    import pandas as pd
+
+    ss = st.session_state
+    state = load_state()
+    month = st.selectbox("Bulan yang diatur", month_opts, key="bt_month", format_func=month_label)
+    pm = prev_month(month)
+    st.caption(f"Ubah beberapa baris sekaligus, lalu tekan **Simpan** satu kali. Perubahan berlaku mulai "
+               f"**{month_label(month)}** dan bulan-bulan berikutnya (sampai diubah lagi). Bulan sebelumnya tidak berubah.")
+    src = pm if ss.get("bt_copy") == month else month  # sumber nilai awal tabel
+    tg_src = core.targets_at(state, src)
+    keys = list(core.INPUT_KEYS)
+    df = pd.DataFrame({
+        "Nama": [core.product_label(k, month) for k in keys],
+        "Target": [max(1, int(core.num(tg_src.get(k)))) for k in keys],
+        "Bobot": [float(core.weight_for(k, src)) for k in keys],
+    })
+    if src == pm:
+        st.info(f"Tabel diisi dari {month_label(pm)}. Belum tersimpan sampai Anda menekan Simpan.", icon="📋")
+    edited = st.data_editor(
+        df, hide_index=True, key=f"bt_ed_{month}_{ss.get('bt_ver', 0)}", disabled=["Nama"],
+        column_config={
+            "Nama": st.column_config.TextColumn("Nama"),
+            "Target": st.column_config.NumberColumn("Target", min_value=1, step=1, format="%d", required=True),
+            "Bobot": st.column_config.NumberColumn("Bobot", min_value=0.0, step=0.5, format="%g", required=True),
+        }, **_editor_width_kw())
+    st.caption("Target = target cabang untuk satu bulan. Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin). "
+               "Produk bertanda (Rp) memakai satuan Rupiah. Produk yang punya bagian (misalnya Kopra) tampil per bagian.")
+    b1, b2, b3 = st.columns([1.5, 1, 1])
+    b1.button(f"📋 Salin dari {month_label(pm)}", key="bt_copy_btn", on_click=cb_bt_copy, args=(month,))
+    if b2.button("Simpan", type="primary", key="bt_save"):
+        new = {}
+        for k, (_, row) in zip(keys, edited.iterrows()):
+            t, w = row["Target"], row["Bobot"]
+            if pd.isna(t) or pd.isna(w) or float(t) < 1 or float(w) < 0:
+                st.warning("Target minimal 1 dan Bobot minimal 0. Pastikan tidak ada kolom yang kosong.")
+                return
+            new[k] = (int(round(float(t))), float(w))
+        eff_t, changed = core.targets_at(state, month), 0
+        for k, (t, w) in new.items():
+            if t != int(core.num(eff_t.get(k))) or abs(w - core.weight_for(k, month)) > 1e-9:
+                changed += 1
+        for k, (t, w) in new.items():
+            set_history(state, "targetHistory", month, k, t, core.targets_at(state, pm).get(k))
+            set_history(state, "weightHistory", month, k, w, core.weight_for(k, pm))
+        if changed == 0:
+            st.info("Tidak ada yang berubah.")
+            return
+        commit(state)
+        for kk in ("bt_copy", "bt_ver"):
+            ss.pop(kk, None)
+        flash(f"✅ Target {month_label(month)} disimpan ({changed} baris berubah).")
+        st.rerun()
+    if b3.button("Batal", key="bt_cancel"):
+        for kk in ("bt_copy", "bt_ver"):
+            ss.pop(kk, None)
+        st.rerun()
+
+
 def cb_restore_product(key: str) -> None:
     state = load_state()
     state["removedProducts"] = [k for k in state["removedProducts"] if k != key]
@@ -986,13 +1079,13 @@ cur_month = core.month_of(today.isoformat())
 data_months = sorted({core.month_of(r.get("date")) for r in all_records if r.get("date")})
 c_start = c_end = None
 sel_month = sel_year = None
+first_m = min([*data_months, core.month_of((today - timedelta(days=330)).isoformat())])
+nxt_m = core.month_of((core.month_range(cur_month)[1] + timedelta(days=1)).isoformat())
+m_opts = core.months_between(date.fromisoformat(first_m + "-01"), date.fromisoformat(nxt_m + "-01"))[::-1]  # terbaru -> terlama
 if preset == "Kustom":
     c_start = fp2.date_input("Dari", value=today.replace(day=1), key="p_start", format="DD/MM/YYYY")
     c_end = fp3.date_input("Sampai", value=today, key="p_end", format="DD/MM/YYYY")
 elif preset == "Per bulan":
-    first_m = min([*data_months, core.month_of((today - timedelta(days=330)).isoformat())])
-    nxt_m = core.month_of((core.month_range(cur_month)[1] + timedelta(days=1)).isoformat())
-    m_opts = core.months_between(date.fromisoformat(first_m + "-01"), date.fromisoformat(nxt_m + "-01"))[::-1]
     sel_month = fp2.selectbox("Bulan", m_opts, index=m_opts.index(cur_month), format_func=month_label, key="p_month")
     c_start, c_end = core.month_range(sel_month)
 elif preset == "Per tahun":
@@ -1049,6 +1142,25 @@ tab_sum, tab_in, tab_lb, tab_emp, tab_det, tab_exp = st.tabs(
 # Tab Ringkasan
 # ----------------------------------------------------------------------------
 with tab_sum:
+    nav_month = months[0] if n_months == 1 else None  # ◀ ▶ hanya bila periode = satu bulan
+    nav_i = m_opts.index(nav_month) if nav_month in m_opts else None
+    nav_newer = m_opts[nav_i - 1] if nav_i is not None and nav_i > 0 else None
+    nav_older = m_opts[nav_i + 1] if nav_i is not None and nav_i < len(m_opts) - 1 else None
+    if n_months == 1 and preset in ("Bulan ini", "Per bulan", "Bulan lalu"):
+        nav_title, nav_sub = month_label(months[0]), ("Bulan berjalan" if months[0] == cur_month else "")
+    else:
+        nav_title, nav_sub = period_label, ""
+    nv1, nv2, nv3, nv4 = st.columns([1, 6, 1, 3], vertical_alignment="center")
+    nv1.button("◀", key="nav_prev", help="Bulan sebelumnya", disabled=nav_older is None,
+               on_click=cb_goto_month, args=("Per bulan", nav_older))
+    with nv2:
+        md(f'<div class="mnav-title"><span class="mnav-mark"></span>{esc(nav_title)}</div>'
+           + (f'<div class="mnav-sub">{esc(nav_sub)}</div>' if nav_sub else ""))
+    nv3.button("▶", key="nav_next", help="Bulan berikutnya", disabled=nav_newer is None,
+               on_click=cb_goto_month, args=("Per bulan", nav_newer))
+    nv4.button("Bulan ini", key="nav_now", help="Kembali ke bulan berjalan",
+               disabled=(preset in ("Bulan ini", "Per bulan") and n_months == 1 and months[0] == cur_month),
+               on_click=cb_goto_month, args=("Bulan ini",))
     section("Capaian per Group", "Rata-rata achievement karyawan aktif di tiap group")
     cards = ""
     for g in core.group_summary(employees, records, n_months):
@@ -1062,9 +1174,14 @@ with tab_sum:
         </div>"""
     md(f'<div class="cards4">{cards}</div>')
 
-    hd1, hd2 = st.columns([12, 1], vertical_alignment="center")
+    hd1, hd_bt, hd2 = st.columns([9, 3, 1], vertical_alignment="center")
     with hd1:
         section("Target & Realisasi Produk", f"Realisasi dari seluruh input pada periode terpilih · {target_note}")
+    if hd_bt.button("🗓️ Atur Target Bulanan", key="bulk_target_btn", help="Ubah target dan bobot semua produk sekaligus"):
+        ss["bt_month"] = view_month if view_month in m_opts else m_opts[0]
+        ss.pop("bt_copy", None)
+        ss["bt_ver"] = ss.get("bt_ver", 0) + 1
+        bulk_target_dialog(m_opts)
     if hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
         ss["show_add"] = not ss.get("show_add", False)
         if not ss["show_add"]:
@@ -1102,9 +1219,14 @@ with tab_sum:
         else:
             body, real_all, target_all = block_html(key)[0], totals[key], core.num(targets.get(key))
         rate = core.product_achievement(real_all, target_all)
+        total_line = ""
+        if pkeys:  # kartu multi-bagian: ringkasan gabungan di bawah judul
+            total_line = (f'<div class="ptotal {core.status_class(rate)}">Total <b>{esc(core.fmt_value(pkeys[0], real_all))}'
+                          f'/{esc(core.fmt_value(pkeys[0], target_all))}</b> · <b>{fmt_pct(rate)}</b></div>')
         return f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
+          {total_line}
           {body}
         </div>"""
 
