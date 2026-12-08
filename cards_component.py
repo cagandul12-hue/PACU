@@ -32,6 +32,8 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
 .tool-btn:hover,.tool-btn:focus-visible{opacity:1;background:var(--light-blue);outline:none}
 .tool-btn.danger:hover,.tool-btn.danger:focus-visible{background:var(--rbg);color:var(--red)}
 .tool-btn svg{width:15px;height:15px;pointer-events:none}
+@media (pointer:coarse){.tool-btn{width:38px;height:38px;border-radius:11px}.tool-btn svg{width:18px;height:18px}.tools{gap:8px}}
+@media (max-width:480px){#grid{gap:12px}}
 .sortable-ghost{opacity:.35}
 .sortable-chosen .ptc{transform:scale(1.03);box-shadow:0 18px 38px rgba(0,0,0,.28)!important}
 .sortable-drag .ptc{animation:wiggle .28s ease-in-out infinite alternate}

@@ -33,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v12"
+APP_VERSION = "2026-12-08-v13"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -144,13 +144,13 @@ def status_pill(rate: float, text: str | None = None) -> str:
     return f'<span class="status {core.status_class(rate)}">{esc(text or fmt_pct(rate))}</span>'
 
 
-def table(headers: list[str], rows: list[list], empty: str, min_width: int = 860) -> None:
+def table(headers: list[str], rows: list[list], empty: str, min_width: int = 860, sticky_first: bool = False) -> None:
     if not rows:
         md(f'<div class="empty">{empty}</div>')
         return
     th = "".join(f"<th>{h}</th>" for h in headers)
     body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
-    md(f'<div class="table-wrap"><table style="min-width:{min_width}px"><thead><tr>{th}</tr></thead>'
+    md(f'<div class="table-wrap{" stk1" if sticky_first else ""}"><table style="min-width:{min_width}px"><thead><tr>{th}</tr></thead>'
        f"<tbody>{body}</tbody></table></div>")
 
 
@@ -220,6 +220,8 @@ box-shadow:0 10px 22px rgba(15,87,183,.28)}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]{min-width:0!important}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:first-child{flex:1 1 auto!important;width:auto!important}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:last-child{flex:0 0 46px!important;width:46px!important}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:nth-child(2){flex:0 0 auto!important;width:auto!important}
+.st-key-bulk_target_btn button{white-space:nowrap}
 .st-key-add_product_btn{display:flex;justify-content:flex-end}
 .st-key-add_product_btn button{width:46px;height:46px;min-height:46px;border-radius:14px;padding:0;
 box-shadow:0 8px 18px rgba(10,47,115,.30);transition:transform .15s,box-shadow .15s}
@@ -371,12 +373,63 @@ color:var(--head)!important;border:1px solid var(--bd)!important}
 
 @media (max-width:1000px){
  .kpis{grid-template-columns:repeat(2,1fr)}.cards4{grid-template-columns:repeat(2,1fr)}
- .cards3{grid-template-columns:1fr}.podium{grid-template-columns:1fr}
+ .cards3{grid-template-columns:1fr}
 }
 @media (max-width:640px){
- .topbar img{height:56px}.block-container{padding-left:.8rem;padding-right:.8rem}
- .cards4{grid-template-columns:1fr}.kpi .v{font-size:22px}
+ /* ruang & header */
+ .block-container{padding:3.4rem .8rem 2rem}
+ [data-testid="stVerticalBlock"]{gap:.75rem}
+ .topbar{gap:8px;margin-bottom:4px}.topbar img{height:46px}
+ .last-update{font-size:11.5px;padding:7px 11px;white-space:normal;gap:8px}
+ /* filter periode: dua per baris, kolom kosong disembunyikan */
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset){flex-wrap:wrap!important;gap:.5rem!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]{flex:1 1 calc(50% - .5rem)!important;min-width:calc(50% - .5rem)!important;width:auto!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]:first-child{flex-basis:100%!important;min-width:100%!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]:has(>[data-testid="stVerticalBlock"]:empty){display:none!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset) div[style*="height:26px"]{display:none}
+ /* KPI: satu baris yang bisa digeser */
+ .kpis{display:flex;overflow-x:auto;gap:10px;scroll-snap-type:x proximity;margin:6px -.8rem 10px;padding:2px .8rem 8px;
+   scrollbar-width:none;-webkit-overflow-scrolling:touch}
+ .kpis::-webkit-scrollbar{display:none}
+ .kpi{flex:0 0 148px;scroll-snap-align:start;padding:12px 14px;border-radius:16px}.kpi:last-child{flex-basis:190px}
+ .kpi .l{font-size:10.5px}.kpi .v{font-size:22px;margin-top:4px}.kpi .v[style]{font-size:17px!important;padding-top:3px!important}
+ .kpi .h{font-size:11px}.kpi .acc{margin-top:6px}.kpi:after{display:none}
+ /* tab: satu baris, bisa digeser, tetap terlihat saat menggulir */
+ header[data-testid="stHeader"]{background:var(--pg2)!important}
+ .stTabs [role="tablist"]{flex-wrap:nowrap!important;gap:6px;position:sticky!important;top:3.6rem;z-index:30;padding:6px 0;
+   background:var(--pg2);box-shadow:0 6px 10px -8px rgba(6,43,99,.35)}
+ .stTabs [role="tab"]{padding:7px 13px;white-space:nowrap;height:auto}.stTabs [role="tab"] p{font-size:13px}
+ /* judul & navigasi bulan */
+ .mnav-title{font-size:22px}
+ .sec-head{margin:14px 0 8px;gap:2px 10px}.sec-head h3{font-size:17px}.sec-head span{font-size:12px}
+ [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn){flex-wrap:wrap!important;gap:.5rem!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:first-child{flex:1 1 100%!important;width:100%!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:nth-child(2){flex:1 1 auto!important}
+ .st-key-bulk_target_btn button{width:100%}
+ /* kartu */
+ .cards4{grid-template-columns:repeat(2,1fr);gap:10px}
+ .gcard{padding:12px 13px;border-radius:16px}.gcard .top{flex-direction:column;align-items:flex-start;gap:4px}.gcard .big{font-size:22px}.gcard .sub{font-size:11px}
+ .ptc{padding:16px 16px 14px;border-radius:18px}.ptc .main{font-size:28px}.ptc .hint{margin-bottom:10px}
+ /* podium tetap 1-2-3 berdampingan */
+ .podium{grid-template-columns:1fr 1.1fr 1fr;gap:8px;margin-bottom:14px}
+ .pod{padding:10px 6px 12px;border-radius:16px}.pod.p1{padding-top:14px;padding-bottom:16px}
+ .pod .medal{font-size:22px}.pod .name{font-size:12px;margin:4px 0 2px}.pod .rate{font-size:17px}.pod .pts{font-size:10.5px}
+ .pod .gp{font-size:10.5px;padding:3px 7px}
+ /* tabel */
+ th{padding:9px 10px;font-size:10.5px}td{padding:9px 10px;font-size:12.5px}
+ .stk1 td:first-child,.stk1 th:first-child{position:sticky;left:0;z-index:2;background:var(--card);box-shadow:2px 0 0 var(--tdline)}
+ .stk1 th:first-child{background:var(--thbg);z-index:3}
+ /* mudah disentuh */
+ .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{min-height:46px}
+ .stButton>button[kind="primary"]:not(.st-key-add_product_btn button){width:100%}
+ .st-key-add_product_btn button[kind="primary"]{width:46px}
+ input,textarea,div[data-baseweb="select"] *{font-size:16px!important}
+ [data-testid="stNumberInput"] button{min-width:42px}
+ .st-key-prod_inputs{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }
+.st-key-prod_inputs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem 1rem}
+.st-key-prod_inputs label p{white-space:normal!important;line-height:1.25}
+.st-key-prod_inputs>[data-testid="stElementContainer"]{min-width:0}
 </style>
 """
 DARK_CSS = """
@@ -1291,7 +1344,7 @@ with tab_sum:
                            *[card_cell(k, tot_m, tg_m) for k in core.CARD_KEYS]])
         rows_m.append(["<b>Total periode</b>", len(records), f"<b>{fmt_num(sum(core.point_of(r) for r in records))}</b>",
                        *[card_cell(k, totals, targets) for k in core.CARD_KEYS]])
-        table(heads, rows_m, "Belum ada data.", 260 + 120 * len(core.CARD_KEYS))
+        table(heads, rows_m, "Belum ada data.", 260 + 120 * len(core.CARD_KEYS), sticky_first=True)
 
 # ----------------------------------------------------------------------------
 # Tab Input Harian
@@ -1308,9 +1361,12 @@ with tab_in:
                      on_change=cb_employee_changed)
         c3.selectbox("Group Target", options=GROUPS, key="f_group",
                      format_func=lambda g: f"{g} · Target {TARGETS[g]}")
-        pcols = st.columns(3)
+        try:
+            pbox = st.container(key="prod_inputs")
+        except TypeError:  # Streamlit lama tanpa key pada container: tampil satu kolom
+            pbox = st.container()
         for i, key in enumerate(core.INPUT_KEYS):
-            product_input(pcols[i % 3], key, f"{core.product_label(key, core.month_of(ss.get('f_date')))} (×{fmt_num(core.weight_for(key, core.month_of(ss.get('f_date'))))})",
+            product_input(pbox, key, f"{core.product_label(key, core.month_of(ss.get('f_date')))} (×{fmt_num(core.weight_for(key, core.month_of(ss.get('f_date'))))})",
                           key=f"f_{key}")
         st.text_input("Remark / Status", key="f_remarks",
                       placeholder="Contoh: pending dokumen / follow-up ulang")
@@ -1428,7 +1484,7 @@ with tab_emp:
             f'<b>{fmt_num(r["point"])}</b>', status_pill(r["rate"]),
         ])
     table(["Nama", "Group", "Target", *[esc(core.product_label(x, view_month)) for x in dkeys], "Base Point", "Achievement"],
-          rows, "Belum ada karyawan. Tambahkan lewat form di atas.", 1100)
+          rows, "Belum ada karyawan. Tambahkan lewat form di atas.", 1100, sticky_first=True)
 
     if employees:
         section("Aksi Karyawan")
