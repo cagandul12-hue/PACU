@@ -518,6 +518,18 @@ def set_history(state: dict, name: str, month: str, key: str, value, inherited) 
     hist.setdefault(month, {})[key] = int(v) if v % 1 == 0 else round(v, 2)
 
 
+def set_name_history(state: dict, month: str, key: str, name: str, inherited: str) -> None:
+    """Simpan nama yang berlaku mulai `month`; sama dengan nama bulan sebelumnya -> catatan dihapus."""
+    hist = state.setdefault("nameHistory", {})
+    if name == inherited:
+        if key in hist.get(month, {}):
+            hist[month].pop(key)
+            if not hist[month]:
+                hist.pop(month)
+        return
+    hist.setdefault(month, {})[key] = name
+
+
 def prev_month(month: str) -> str:
     return core.month_of(core.month_range(month)[0] - timedelta(days=1))
 
@@ -562,9 +574,9 @@ def new_part_rows(prefix: str, unit_lbl: str, step: int, def_t, def_w) -> list[t
     return out
 
 
-def parts_label_clash(parent_label: str, names: list[str], own_keys=()) -> str | None:
-    """Nama lengkap bagian (mis. 'Kopra Ureg') tidak boleh sama dengan produk lain."""
-    taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k not in own_keys}
+def parts_label_clash(parent_label: str, names: list[str], own_keys=(), month: str | None = None) -> str | None:
+    """Nama lengkap bagian (mis. 'Kopra Ureg') tidak boleh sama dengan produk lain (pada bulan yang sama)."""
+    taken = {core.label_at(k, month).casefold() for k in PRODUCT_LABELS if k not in own_keys}
     for n in names:
         if f"{parent_label} {n}".casefold() in taken:
             return f"{parent_label} {n}"
@@ -597,7 +609,7 @@ def delete_product_dialog(key: str) -> None:
     if len(core.CARD_KEYS) <= 1:
         st.warning("Minimal harus ada satu produk, jadi produk ini tidak bisa dihapus.")
         return
-    name = PRODUCT_LABELS[key]
+    name = core.label_at(key, view_month)
     custom = any(c["key"] == key for c in state["customProducts"])
     st.write(f"Hapus produk **{name}**? Produk ini hilang dari input, kartu, dan laporan, dan poin karyawan "
              "dihitung ulang tanpa produk ini. Data input lamanya tidak dihapus dari database.")
@@ -627,9 +639,9 @@ def edit_product_dialog(key: str, month: str) -> None:
     rupiah = core.is_rupiah(key)
     unit_lbl = " (Rp)" if rupiah else ""
     step = 1_000_000 if rupiah else 1
-    name = st.text_input("Nama produk", value=PRODUCT_LABELS[key], key=f"ep_n_{key}")
+    name = st.text_input("Nama produk", value=core.name_at(key, month), key=f"ep_n_{key}_{month}")
     tg_m = core.targets_at(state, month)  # target yang berlaku pada bulan yang sedang dilihat
-    st.info(f"Perubahan **target dan bobot** berlaku mulai **{month_label(month)}** dan bulan-bulan berikutnya "
+    st.info(f"Perubahan **nama, target, dan bobot** berlaku mulai **{month_label(month)}** dan bulan-bulan berikutnya "
             "(sampai diubah lagi). Bulan sebelumnya tidak berubah. Pilih bulan lain lewat filter Periode "
             "\"Per bulan\" untuk mengubah bulan tersebut.", icon="🗓️")
     part_keys = list(core.PARTS.get(key, []))
@@ -641,7 +653,7 @@ def edit_product_dialog(key: str, month: str) -> None:
         for pk in part_keys:
             with st.container(border=True):
                 r1, r2 = st.columns([3, 1], vertical_alignment="bottom")
-                pn = r1.text_input("Nama bagian", value=core.PART_NAMES[pk], key=f"ep_pn_{pk}")
+                pn = r1.text_input("Nama bagian", value=core.name_at(pk, month), key=f"ep_pn_{pk}_{month}")
                 pdel = r2.checkbox("Hapus", key=f"ep_pd_{pk}")
                 r3, r4 = st.columns(2)
                 pt = r3.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
@@ -670,7 +682,7 @@ def edit_product_dialog(key: str, month: str) -> None:
     if b1.button("Simpan", type="primary", key=f"ep_ok_{key}"):
         nm = " ".join((name or "").split())
         own = [key, *part_keys]
-        taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k not in own}
+        taken = {core.label_at(k, month).casefold() for k in PRODUCT_LABELS if k not in own}
         kept, errs = [], []
         old_parts = {p["key"]: p for p in state["productParts"].get(key, [])}
         for pk in part_keys:
@@ -680,7 +692,8 @@ def edit_product_dialog(key: str, month: str) -> None:
                 continue
             if not pn:
                 errs.append("Nama bagian tidak boleh kosong (centang Hapus bila ingin menghapusnya).")
-            kept.append({"key": pk, "name": pn, "weight": old_parts[pk].get("weight"), "_t": int(pt), "_w": pw, "_old": True})
+            kept.append({"key": pk, "name": old_parts[pk]["name"], "weight": old_parts[pk].get("weight"),
+                         "_n": pn, "_t": int(pt), "_w": pw, "_old": True})
         added = []
         for pn, pt, pw in new_rows:
             if not pn:
@@ -691,8 +704,9 @@ def edit_product_dialog(key: str, month: str) -> None:
             added.append(p)
         pm = prev_month(month)
         final = kept + added
-        names_cf = [p["name"].casefold() for p in final]
-        clash = parts_label_clash(nm, [p["name"] for p in final], own_keys=own)
+        eff_names = [p.get("_n", p["name"]) for p in final]  # nama bagian yang berlaku pada bulan ini
+        names_cf = [n.casefold() for n in eff_names]
+        clash = parts_label_clash(nm, eff_names, own_keys=own, month=month)
         if not nm:
             st.warning("Nama produk wajib diisi.")
         elif nm.casefold() in taken:
@@ -708,7 +722,9 @@ def edit_product_dialog(key: str, month: str) -> None:
             for p in final:
                 t_new = p.pop("_t")
                 w_new = p.pop("_w", None)
-                if p.pop("_old", False):  # bagian lama: target & bobot berlaku mulai bulan ini
+                n_new = p.pop("_n", None)
+                if p.pop("_old", False):  # bagian lama: nama, target & bobot berlaku mulai bulan ini
+                    set_name_history(state, month, p["key"], n_new, core.name_at(p["key"], pm))
                     set_history(state, "targetHistory", month, p["key"], t_new, core.targets_at(state, pm).get(p["key"]))
                     set_history(state, "weightHistory", month, p["key"], w_new, core.weight_for(p["key"], pm))
                 else:  # bagian baru: nilai dasar
@@ -717,13 +733,7 @@ def edit_product_dialog(key: str, month: str) -> None:
                 state["productParts"][key] = final
             else:
                 state["productParts"].pop(key, None)
-            item = next((c for c in state["customProducts"] if c["key"] == key), None)
-            if item:
-                item["name"] = nm
-            elif nm == core._BASE_LABELS[key]:
-                state["productNames"].pop(key, None)
-            else:
-                state["productNames"][key] = nm
+            set_name_history(state, month, key, nm, core.name_at(key, pm))  # nama kartu berlaku mulai bulan ini
             if not part_keys:  # bobot & target kartu hanya diatur di sini bila belum punya bagian
                 set_history(state, "weightHistory", month, key, weight, core.weight_for(key, pm))
                 set_history(state, "targetHistory", month, key, int(target), core.targets_at(state, pm).get(key))
@@ -778,7 +788,7 @@ def render_add_panel(state: dict) -> None:
             part_names = [r[0] for r in rows]
             if not name:
                 st.warning("Nama produk wajib diisi.")
-            elif name.casefold() in {v.casefold() for v in PRODUCT_LABELS.values()}:
+            elif name.casefold() in {core.label_at(k_, view_month).casefold() for k_ in PRODUCT_LABELS}:
                 st.warning(f"Produk “{name}” sudah ada.")
             elif not rows and tgt <= 0:
                 st.warning("Target cabang harus lebih dari 0 (contoh: 74 atau 500.000.000).")
@@ -786,8 +796,8 @@ def render_add_panel(state: dict) -> None:
                 st.warning("Nama bagian belum diisi (isi namanya atau buang barisnya dengan tombol 🗑️).")
             elif len({n.casefold() for n in part_names}) != len(part_names):
                 st.warning("Nama bagian tidak boleh kembar dalam satu produk.")
-            elif parts_label_clash(name, part_names):
-                st.warning(f"Bagian “{parts_label_clash(name, part_names)}” bentrok dengan nama produk lain.")
+            elif parts_label_clash(name, part_names, month=view_month):
+                st.warning(f"Bagian “{parts_label_clash(name, part_names, month=view_month)}” bentrok dengan nama produk lain.")
             else:
                 key = "cp_" + core.uid()[3:11]
                 pw_ = int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)
@@ -874,7 +884,7 @@ def edit_dialog(rid: str) -> None:
     cols = st.columns(5)
     edit_keys = core.display_keys([rec])
     for i, k in enumerate(edit_keys):
-        vals[k] = product_input(cols[i % 5], k, core.product_label(k),
+        vals[k] = product_input(cols[i % 5], k, core.product_label(k, core.month_of(rec.get("date"))),
                                 value=int(core.num(rec.get(k))), key=f"ed_{k}_{rid}")
     remarks = st.text_input("Remark / Status", value=rec.get("remarks", ""), key=f"ed_r_{rid}")
     new_rec = {"id": rid, "date": d.isoformat(), "employeeName": name, "group": group,
@@ -1082,7 +1092,7 @@ with tab_sum:
     def product_card(key: str, tools: bool = True) -> str:
         pkeys = core.PARTS.get(key)
         if pkeys:
-            blocks = [block_html(pk, core.PART_NAMES[pk]) for pk in pkeys]
+            blocks = [block_html(pk, core.name_at(pk, view_month)) for pk in pkeys]
             body = "".join(b[0] for b in blocks)
             real_all, target_all = sum(b[1] for b in blocks), sum(b[2] for b in blocks)
             legacy = core.num(totals.get(key))
@@ -1094,7 +1104,7 @@ with tab_sum:
         rate = core.product_achievement(real_all, target_all)
         return f"""
         <div class="ptc {core.status_class(rate)}">
-          <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>{TOOLS_HTML if tools else ""}</div>
+          <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
           {body}
         </div>"""
 
@@ -1139,7 +1149,7 @@ with tab_sum:
 
     if n_months > 1:  # periode lebih dari satu bulan (mis. Per tahun): tampilkan rincian tiap bulan
         section("Rincian per Bulan", "Capaian tiap produk dibandingkan dengan target bulan tersebut")
-        heads = ["Bulan", "Input", "Base Point", *[esc(PRODUCT_LABELS[k]) for k in core.CARD_KEYS]]
+        heads = ["Bulan", "Input", "Base Point", *[esc(core.name_at(k, view_month)) for k in core.CARD_KEYS]]
 
         def card_cell(k: str, tot: dict, tgt: dict) -> str:
             ks = core.PARTS.get(k) or [k]
@@ -1178,7 +1188,7 @@ with tab_in:
                      format_func=lambda g: f"{g} · Target {TARGETS[g]}")
         pcols = st.columns(3)
         for i, key in enumerate(core.INPUT_KEYS):
-            product_input(pcols[i % 3], key, f"{core.product_label(key)} (×{fmt_num(core.weight_for(key, core.month_of(ss.get('f_date'))))})",
+            product_input(pcols[i % 3], key, f"{core.product_label(key, core.month_of(ss.get('f_date')))} (×{fmt_num(core.weight_for(key, core.month_of(ss.get('f_date'))))})",
                           key=f"f_{key}")
         st.text_input("Remark / Status", key="f_remarks",
                       placeholder="Contoh: pending dokumen / follow-up ulang")
@@ -1295,7 +1305,7 @@ with tab_emp:
             *[esc(core.fmt_value(key, r[key])) for key in dkeys],
             f'<b>{fmt_num(r["point"])}</b>', status_pill(r["rate"]),
         ])
-    table(["Nama", "Group", "Target", *[esc(core.product_label(x)) for x in dkeys], "Base Point", "Achievement"],
+    table(["Nama", "Group", "Target", *[esc(core.product_label(x, view_month)) for x in dkeys], "Base Point", "Achievement"],
           rows, "Belum ada karyawan. Tambahkan lewat form di atas.", 1100)
 
     if employees:
@@ -1331,7 +1341,7 @@ with tab_det:
 
         df = pd.DataFrame([{
             "Tanggal": r["date"], "Nama": emp_label(r["employeeName"]), "Group": r.get("group", ""),
-            **{core.product_label(key): int(core.num(r.get(key))) for key in core.display_keys(recs)},
+            **{core.product_label(key, view_month): int(core.num(r.get(key))) for key in core.display_keys(recs)},
             "Base Point": core.point_of(r),
             "Achievement (%)": round(core.achievement_rate(core.point_of(r), r.get("group", "")), 1),
             "Remark": r.get("remarks") or "",
@@ -1395,7 +1405,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")

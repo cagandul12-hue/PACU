@@ -56,6 +56,7 @@ PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 PART_PARENT: dict = {}   # kunci bagian -> kunci kartu induk
 PARTS: dict = {}         # kunci kartu -> [kunci bagian]
 PART_NAMES: dict = {}    # kunci bagian -> nama pendek (mis. "Ureg")
+NAME_HISTORY: dict = {}    # {"YYYY-MM": {kunci: nama}} nama kartu/bagian berlaku mulai bulan tsb
 WEIGHT_HISTORY: dict = {}  # {"YYYY-MM": {kunci: bobot}} bobot berlaku mulai bulan tsb (sampai ada perubahan berikutnya)
 PART_INHERIT: set = set()  # bagian tanpa bobot sendiri (ikut bobot kartu induk)
 _W_CACHE: dict = {}
@@ -64,7 +65,7 @@ INPUT_KEYS = list(PRODUCT_KEYS)  # kolom input harian (bagian bila ada, kalau ti
 
 
 def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, removed=None, parts=None,
-                  weight_history=None) -> None:
+                  weight_history=None, name_history=None) -> None:
     """Susun ulang katalog: produk bawaan (dengan bobot/nama yang diubah, minus yang dihapus) + produk tambahan."""
     removed = set(removed or [])
     PRODUCT_POINTS.clear(); PRODUCT_LABELS.clear(); PRODUCT_UNITS.clear()
@@ -79,7 +80,8 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
         PRODUCT_LABELS[c["key"]] = c["name"]
         PRODUCT_UNITS[c["key"]] = c["unit"]
     PART_PARENT.clear(); PARTS.clear(); PART_NAMES.clear(); PART_INHERIT.clear(); _W_CACHE.clear()
-    WEIGHT_HISTORY.clear()
+    WEIGHT_HISTORY.clear(); NAME_HISTORY.clear()
+    NAME_HISTORY.update({m: dict(d) for m, d in (name_history or {}).items()})
     WEIGHT_HISTORY.update({m: dict(d) for m, d in (weight_history or {}).items()})
     for parent, plist in (parts or {}).items():
         if parent not in PRODUCT_POINTS:  # induk dihapus -> bagiannya ikut tersembunyi
@@ -119,9 +121,26 @@ def is_rupiah(key: str) -> bool:
     return PRODUCT_UNITS.get(key) == "rupiah"
 
 
-def product_label(key: str) -> str:
+def name_at(key: str, month: str | None = None) -> str:
+    """Nama kartu (atau nama pendek bagian) yang berlaku pada bulan tertentu."""
+    name = PART_NAMES[key] if key in PART_PARENT else PRODUCT_LABELS[key]
+    if month:
+        for m in sorted(NAME_HISTORY):
+            if m <= month and key in NAME_HISTORY[m]:
+                name = NAME_HISTORY[m][key]
+    return name
+
+
+def label_at(key: str, month: str | None = None) -> str:
+    """Nama lengkap produk pada bulan tertentu; bagian = nama kartu + nama bagian (mis. 'Kopra Ureg')."""
+    if key in PART_PARENT:
+        return f"{name_at(PART_PARENT[key], month)} {name_at(key, month)}"
+    return name_at(key, month)
+
+
+def product_label(key: str, month: str | None = None) -> str:
     """Nama produk untuk judul kolom/input; produk Rupiah diberi tanda (Rp)."""
-    return PRODUCT_LABELS[key] + (" (Rp)" if is_rupiah(key) else "")
+    return (label_at(key, month) if month else PRODUCT_LABELS[key]) + (" (Rp)" if is_rupiah(key) else "")
 
 
 def fmt_value(key: str, n, short: bool = True) -> str:
@@ -471,10 +490,11 @@ def product_summary_rows(records, product_targets, start, end):
     filtered = filter_records(records, start, end)
     totals = product_realization(filtered)
     rows = [["Product", "Target", "Realization", "AchievementPercent", "PeriodStart", "PeriodEnd"]]
+    lbl_m = month_of(end) if end else month_of(today_local().isoformat())
     for k in INPUT_KEYS:  # tiap bagian punya target sendiri
         target = num(product_targets.get(k))
         real = totals[k]
-        rows.append([product_label(k), target, real,
+        rows.append([product_label(k, lbl_m), target, real,
                      round(product_achievement(real, target), 2), start, end])
     return rows
 
@@ -498,7 +518,7 @@ def detail_rows(records, start, end):
             v = num(r.get(k))
             if not v:
                 continue
-            rows.append([r.get("date", ""), r.get("employeeName") or "Tanpa karyawan", "", product_label(k),
+            rows.append([r.get("date", ""), r.get("employeeName") or "Tanpa karyawan", "", product_label(k, month_of(r.get("date"))),
                          "Daily Acquisition", v, r.get("remarks", ""), "", ""])
     return rows
 
@@ -686,6 +706,14 @@ def normalize_state(data: dict | None) -> dict:
 
     target_history = _month_dict(data.get("targetHistory"), True)
     weight_history = _month_dict(data.get("weightHistory"), False)
+    name_history = {}
+    raw_nh = data.get("nameHistory")
+    for mth, d in (raw_nh.items() if isinstance(raw_nh, dict) else []):
+        if not (isinstance(mth, str) and len(mth) == 7 and mth[4] == "-" and mth[:4].isdigit() and mth[5:].isdigit()):
+            continue
+        row = {k: _clean_name(v) for k, v in (d.items() if isinstance(d, dict) else []) if k in all_keys and _clean_name(v)}
+        if row:
+            name_history[mth] = row
     names, used = {}, {c["name"].casefold() for c in customs}
     raw_n = data.get("productNames") if isinstance(data.get("productNames"), dict) else {}
     for k, base in _BASE_LABELS.items():
@@ -693,7 +721,7 @@ def normalize_state(data: dict | None) -> dict:
         if nm and nm != base and nm.casefold() not in used:
             names[k] = nm
             used.add(nm.casefold())
-    apply_catalog(customs, weights, names, removed, parts, weight_history)
+    apply_catalog(customs, weights, names, removed, parts, weight_history, name_history)
 
     targets = dict(DEFAULT_PRODUCT_TARGETS)
     for k in list(CARD_KEYS) + removed:
@@ -721,6 +749,7 @@ def normalize_state(data: dict | None) -> dict:
     return {"employees": employees, "records": records, "productTargets": targets,
             "customProducts": customs, "productWeights": weights, "productNames": names,
             "removedProducts": removed, "productOrder": order, "productParts": parts, "targetHistory": target_history, "weightHistory": weight_history,
+            "nameHistory": name_history,
             "lastUpdate": data.get("lastUpdate")}
 
 
@@ -793,6 +822,7 @@ class FirebaseStore:
             "productParts": state.get("productParts") or None,
             "targetHistory": state.get("targetHistory") or None,
             "weightHistory": state.get("weightHistory") or None,
+            "nameHistory": state.get("nameHistory") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)
