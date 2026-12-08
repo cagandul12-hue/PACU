@@ -22,7 +22,7 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 #probe{position:absolute;width:0;height:0;visibility:hidden;background:var(--card,#fff)}
 #grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:12px 3px 14px}
 @media (max-width:760px){#grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:480px){#grid{grid-template-columns:1fr}}
+@media (max-width:480px){#grid{grid-template-columns:1fr}.item{grid-row:auto!important}}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .item .ptc{height:100%;box-sizing:border-box}
 .item:active{cursor:grabbing}
@@ -44,7 +44,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
 <script>
 (function () {
   var grid = document.getElementById('grid'), cssEl = document.getElementById('appcss');
-  var cardMap = {}, lastSig = '', lastCss = null, sortable = null;
+  var cardMap = {}, spanMap = {}, lastSig = '', lastCss = null, sortable = null;
   function send(type, data) {
     window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), '*');
   }
@@ -58,19 +58,19 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
   function onEnd(evt) {
     if (evt.oldIndex === evt.newIndex) return;
     var order = [].map.call(grid.children, function (el) { return el.getAttribute('data-key'); });
-    lastSig = JSON.stringify(order.map(function (k) { return [k, cardMap[k]]; }));
+    lastSig = JSON.stringify(order.map(function (k) { return [k, cardMap[k], spanMap[k] || 1]; }));
     send('streamlit:setComponentValue', {value: {order: order, n: Date.now()}, dataType: 'json'});
     setTimeout(setHeight, 50);
   }
   function render(args) {
     if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; syncScheme(); }
     var cards = args.cards || [];
-    cardMap = {};
-    cards.forEach(function (c) { cardMap[c.key] = c.html; });
-    var sig = JSON.stringify(cards.map(function (c) { return [c.key, c.html]; }));
+    cardMap = {}; spanMap = {};
+    cards.forEach(function (c) { cardMap[c.key] = c.html; spanMap[c.key] = c.span || 1; });
+    var sig = JSON.stringify(cards.map(function (c) { return [c.key, c.html, c.span || 1]; }));
     if (sig !== lastSig) {
       grid.innerHTML = cards.map(function (c) {
-        return '<div class="item" data-key="' + c.key + '">' + c.html + '</div>';
+        return '<div class="item" data-key="' + c.key + '"' + (c.span > 1 ? ' style="grid-row:span ' + c.span + '"' : '') + '>' + c.html + '</div>';
       }).join('');
       lastSig = sig;
     }

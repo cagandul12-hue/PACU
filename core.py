@@ -52,7 +52,7 @@ _BASE_LABELS = dict(PRODUCT_LABELS)
 PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
 
 # Satu kartu produk boleh terdiri dari beberapa "bagian" (mis. Kopra = Ureg + Usak). Setiap bagian punya kolom input
-# sendiri, memakai bobot & satuan kartu induknya, dan realisasi kartu = jumlah seluruh bagiannya.
+# sendiri, target & bobot sendiri (satuan ikut kartu induk), dan tampil sebagai blok di dalam satu kartu.
 PART_PARENT: dict = {}   # kunci bagian -> kunci kartu induk
 PARTS: dict = {}         # kunci kartu -> [kunci bagian]
 PART_NAMES: dict = {}    # kunci bagian -> nama pendek (mis. "Ureg")
@@ -80,7 +80,8 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
             continue
         for p in plist:
             pk = p["key"]
-            PRODUCT_POINTS[pk] = PRODUCT_POINTS[parent]
+            pw = p.get("weight")  # bobot sendiri; kosong -> ikut bobot kartu induk
+            PRODUCT_POINTS[pk] = pw if pw is not None else PRODUCT_POINTS[parent]
             PRODUCT_LABELS[pk] = f"{PRODUCT_LABELS[parent]} {p['name']}"
             PRODUCT_UNITS[pk] = PRODUCT_UNITS[parent]
             PART_PARENT[pk] = parent
@@ -379,9 +380,9 @@ def product_summary_rows(records, product_targets, start, end):
     filtered = filter_records(records, start, end)
     totals = product_realization(filtered)
     rows = [["Product", "Target", "Realization", "AchievementPercent", "PeriodStart", "PeriodEnd"]]
-    for k in CARD_KEYS:
+    for k in INPUT_KEYS:  # tiap bagian punya target sendiri
         target = num(product_targets.get(k))
-        real = card_realization(totals, k)
+        real = totals[k]
         rows.append([product_label(k), target, real,
                      round(product_achievement(real, target), 2), start, end])
     return rows
@@ -556,7 +557,15 @@ def normalize_state(data: dict | None) -> dict:
             nm, pk = _clean_name(p.get("name")), str(p.get("key") or "")
             if not nm or not pk.startswith("pt_") or pk in used_pk or nm.casefold() in seen_n:
                 continue
-            used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm})
+            try:
+                pw = float(p.get("weight"))
+            except (TypeError, ValueError):
+                pw = None
+            if pw is not None and (pw < 0 or pw != pw):
+                pw = None
+            if pw is not None:
+                pw = int(pw) if pw % 1 == 0 else round(pw, 2)
+            used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm, "weight": pw})
         if out:
             parts[parent] = out
     names, used = {}, {c["name"].casefold() for c in customs}
@@ -574,6 +583,9 @@ def normalize_state(data: dict | None) -> dict:
         if v > 0:
             targets[k] = int(v) if v % 1 == 0 else v
         targets.setdefault(k, 1)
+    for k, parent in PART_PARENT.items():  # target bagian: bila belum ada, ikut target kartu induk
+        v = num(raw.get(k))
+        targets[k] = (int(v) if v % 1 == 0 else v) if v > 0 else targets.get(parent, 1)
     employees = [e for e in _as_list(data.get("employees")) if e.get("name")]
     for e in employees:
         e.setdefault("id", uid())

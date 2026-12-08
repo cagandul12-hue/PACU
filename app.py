@@ -260,9 +260,12 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:8px 0 2px;letter-spacing:-.6px}
 .ptc .main span{font-size:16px;color:var(--gray);font-weight:700}
 .ptc .hint{color:var(--gray);font-size:12px;margin-bottom:14px}
-.ptc .parts{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px}
-.ptc .parts span{background:var(--soft);border:1px solid var(--bd);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--gray);white-space:nowrap}
-.ptc .parts b{color:var(--head);font-weight:800}
+.ptc .sub+.sub{margin-top:16px;padding-top:16px;border-top:1px dashed var(--bd)}
+.ptc .sub-name{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--gray);font-size:11.5px;font-weight:900;letter-spacing:1px}
+.ptc .sub-name:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--blue)}
+.ptc .sub+.sub .sub-name{margin-top:0}
+.ptc .sub .main{margin-top:6px}
+.ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
@@ -498,17 +501,9 @@ def parse_part_names(text) -> list[str]:
     return out
 
 
-def reconcile_parts(old: list[dict], names: list[str]) -> list[dict]:
-    """Samakan daftar bagian dengan nama baru. Nama yang sama memakai kunci lama; nama baru menggantikan bagian
-    lama yang tidak terpakai (dianggap ganti nama, data lama ikut); sisanya jadi bagian baru."""
-    old_by = {p["name"].casefold(): p["key"] for p in old}
-    keep = {n: old_by[n.casefold()] for n in names if n.casefold() in old_by}
-    spare = [p["key"] for p in old if p["key"] not in keep.values()]
-    out = []
-    for n in names:
-        k = keep.get(n) or (spare.pop(0) if spare else "pt_" + core.uid()[3:11])
-        out.append({"key": k, "name": n})
-    return out
+def new_part(name: str, weight=None) -> dict:
+    """Bagian baru; weight kosong = ikut bobot kartu induk."""
+    return {"key": "pt_" + core.uid()[3:11], "name": name, "weight": weight}
 
 
 def parts_label_clash(parent_label: str, names: list[str], own_keys=()) -> str | None:
@@ -574,37 +569,85 @@ def edit_product_dialog(key: str) -> None:
         st.warning("Produk tidak ditemukan.")
         return
     rupiah = core.is_rupiah(key)
+    unit_lbl = " (Rp)" if rupiah else ""
+    step = 1_000_000 if rupiah else 1
     name = st.text_input("Nama produk", value=PRODUCT_LABELS[key], key=f"ep_n_{key}")
-    c1, c2 = st.columns(2)
-    weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
-                             value=float(PRODUCT_POINTS[key]), key=f"ep_w_{key}")
-    target = c2.number_input("Target cabang" + (" (Rp)" if rupiah else ""), min_value=1,
-                             step=1_000_000 if rupiah else 1,
-                             value=max(1, int(core.num(state["productTargets"].get(key)))), key=f"ep_t_{key}")
-    st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bobot = poin karyawan per 1 satuan "
-               "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama.")
-    cur_parts = ", ".join(core.PART_NAMES[p] for p in core.PARTS.get(key, []))
-    parts_txt = st.text_input("Bagian produk (opsional)", value=cur_parts, key=f"ep_p_{key}",
-                              placeholder="Contoh: Ureg, Usak (pisahkan dengan koma)")
-    st.caption("Bila diisi, tiap bagian punya kolom input sendiri dan realisasi kartu = jumlah semua bagian; "
-               "target dan bobot tetap satu untuk kartu ini. Mengganti nama bagian menjaga datanya; "
-               "menghapus bagian menyembunyikan datanya dari hitungan.")
+    part_keys = list(core.PARTS.get(key, []))
+    weight = target = 0
+    parts_txt = new_txt = ""
+    edits = {}
+    if part_keys:
+        st.markdown("**Bagian produk** · tiap bagian punya target dan bobot sendiri")
+        for pk in part_keys:
+            with st.container(border=True):
+                r1, r2 = st.columns([3, 1], vertical_alignment="bottom")
+                pn = r1.text_input("Nama bagian", value=core.PART_NAMES[pk], key=f"ep_pn_{pk}")
+                pdel = r2.checkbox("Hapus", key=f"ep_pd_{pk}")
+                r3, r4 = st.columns(2)
+                pt = r3.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
+                                     value=max(1, int(core.num(state["productTargets"].get(pk)))), key=f"ep_pt_{pk}")
+                pw = r4.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
+                                     value=float(PRODUCT_POINTS[pk]), key=f"ep_pw_{pk}")
+                edits[pk] = (pn, pt, pw, pdel)
+        new_txt = st.text_input("Tambah bagian baru (opsional)", key=f"ep_pnew_{key}",
+                                placeholder="Contoh: Usak (pisahkan dengan koma bila lebih dari satu)")
+        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bagian baru memakai target dan "
+                   "bobot kartu ini terlebih dulu, lalu bisa diubah. Menghapus bagian menyembunyikan datanya dari "
+                   "hitungan (data di database tidak dihapus). Menghapus semua bagian mengembalikan kartu ke satu blok.")
+    else:
+        c1, c2 = st.columns(2)
+        weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
+                                 value=float(PRODUCT_POINTS[key]), key=f"ep_w_{key}")
+        target = c2.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
+                                 value=max(1, int(core.num(state["productTargets"].get(key)))), key=f"ep_t_{key}")
+        parts_txt = st.text_input("Pecah menjadi beberapa bagian (opsional)", key=f"ep_p_{key}",
+                                  placeholder="Contoh: Ureg, Usak (pisahkan dengan koma)")
+        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bobot = poin karyawan per 1 satuan "
+                   "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama. "
+                   "Bila dipecah, tiap bagian mulai dengan target dan bobot ini, lalu bisa diubah sendiri-sendiri.")
     b1, b2 = st.columns(2)
     if b1.button("Simpan", type="primary", key=f"ep_ok_{key}"):
         nm = " ".join((name or "").split())
-        taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k != key and k not in core.PARTS.get(key, [])}
-        new_names = parse_part_names(parts_txt)
-        clash = parts_label_clash(nm, new_names, own_keys=[key, *core.PARTS.get(key, [])])
+        own = [key, *part_keys]
+        taken = {v.casefold() for k, v in PRODUCT_LABELS.items() if k not in own}
+        kept, errs = [], []
+        for pk in part_keys:
+            pn, pt, pw, pdel = edits[pk]
+            pn = " ".join((pn or "").split())
+            if pdel:
+                continue
+            if not pn:
+                errs.append("Nama bagian tidak boleh kosong (centang Hapus bila ingin menghapusnya).")
+            kept.append({"key": pk, "name": pn, "weight": int(pw) if pw % 1 == 0 else round(pw, 2), "_t": int(pt)})
+        base_w = core.num(PRODUCT_POINTS[key])
+        base_t = int(core.num(state["productTargets"].get(key))) or 1
+        if part_keys:
+            added = [new_part(n, int(base_w) if base_w % 1 == 0 else base_w) for n in parse_part_names(new_txt)]
+            for p in added:
+                p["_t"] = base_t
+        else:
+            added = [new_part(n, int(weight) if weight % 1 == 0 else round(weight, 2))
+                     for n in parse_part_names(parts_txt)]
+            for p in added:
+                p["_t"] = int(target)
+        final = kept + added
+        names_cf = [p["name"].casefold() for p in final]
+        clash = parts_label_clash(nm, [p["name"] for p in final], own_keys=own)
         if not nm:
             st.warning("Nama produk wajib diisi.")
         elif nm.casefold() in taken:
             st.warning(f"Nama “{nm}” sudah dipakai produk lain.")
+        elif errs:
+            st.warning(errs[0])
+        elif len(set(names_cf)) != len(names_cf):
+            st.warning("Nama bagian tidak boleh kembar dalam satu produk.")
         elif clash:
             st.warning(f"Bagian “{clash}” bentrok dengan nama produk lain.")
         else:
-            new_parts = reconcile_parts(state["productParts"].get(key, []), new_names)
-            if new_parts:
-                state["productParts"][key] = new_parts
+            for p in final:
+                state["productTargets"][p["key"]] = p.pop("_t")
+            if final:
+                state["productParts"][key] = final
             else:
                 state["productParts"].pop(key, None)
             item = next((c for c in state["customProducts"] if c["key"] == key), None)
@@ -614,8 +657,9 @@ def edit_product_dialog(key: str) -> None:
                 state["productNames"].pop(key, None)
             else:
                 state["productNames"][key] = nm
-            set_product_weight(state, key, weight)
-            state["productTargets"][key] = int(target)
+            if not part_keys:  # bobot & target kartu hanya diatur di sini bila belum punya bagian
+                set_product_weight(state, key, weight)
+                state["productTargets"][key] = int(target)
             commit(state)
             flash(f"✅ Produk {nm} diperbarui.")
             st.rerun()
@@ -642,8 +686,8 @@ def render_add_panel(state: dict) -> None:
             p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)")
             p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"])
             p_parts = st.text_input("Bagian produk (opsional)", placeholder="Contoh: Ureg, Usak (pisahkan dengan koma)",
-                                    help="Bila diisi, kartu terdiri dari beberapa bagian dengan kolom input masing-masing; "
-                                         "target dan bobot tetap satu untuk kartu.")
+                                    help="Bila diisi, kartu terdiri dari beberapa blok (bagian) dengan kolom input, target, dan bobot "
+                                         "masing-masing. Target dan bobot di bawah menjadi nilai awal tiap bagian.")
             b1, b2 = st.columns(2)
             p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000")
             p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g")
@@ -666,8 +710,12 @@ def render_add_panel(state: dict) -> None:
                 st.warning(f"Bagian “{parts_label_clash(name, parse_part_names(p_parts))}” bentrok dengan nama produk lain.")
             else:
                 key = "cp_" + core.uid()[3:11]
-                if parse_part_names(p_parts):
-                    state["productParts"][key] = reconcile_parts([], parse_part_names(p_parts))
+                pw_ = int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)
+                plist = [new_part(n, pw_) for n in parse_part_names(p_parts)]
+                if plist:
+                    state["productParts"][key] = plist
+                    for p in plist:
+                        state["productTargets"][p["key"]] = tgt
                 state["customProducts"].append({"key": key, "name": name,
                                                 "unit": "rupiah" if p_unit.startswith("Rupiah") else "jumlah",
                                                 "weight": int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)})
@@ -899,28 +947,39 @@ with tab_sum:
         render_add_panel(state)
     totals = core.product_realization(records)
 
-    def product_card(key: str, tools: bool = True) -> str:
-        target = core.num(targets.get(key))
-        real = core.card_realization(totals, key)
+    def block_html(pk: str, label: str = "") -> tuple[str, float, float]:
+        """Satu blok angka (realisasi/target, status, bobot, bar). Mengembalikan (html, realisasi, target)."""
+        target = core.num(targets.get(pk))
+        real = totals[pk]
         rate = core.product_achievement(real, target)
         remain = ("Target tercapai 🎉" if real >= target
-                  else f"Kurang {core.fmt_value(key, target - real, short=False)} lagi")
-        chip = ("Rupiah · " if core.is_rupiah(key) else "") + f"Bobot {fmt_num(PRODUCT_POINTS[key])}"
-        parts_html = ""
-        if core.PARTS.get(key):
-            items = [(core.PART_NAMES[p], totals[p], p) for p in core.PARTS[key]]
-            if core.num(totals.get(key)):  # data lama yang tercatat sebelum produk dibagi
-                items.append(("Lainnya", totals[key], key))
-            parts_html = '<div class="parts">' + "".join(
-                f"<span><b>{esc(n)}</b> {esc(core.fmt_value(pk, v))}</span>" for n, v, pk in items) + "</div>"
+                  else f"Kurang {core.fmt_value(pk, target - real, short=False)} lagi")
+        chip = ("Rupiah · " if core.is_rupiah(pk) else "") + f"Bobot {fmt_num(PRODUCT_POINTS[pk])}"
+        title = f'<div class="sub-name">{esc(label.upper())}</div>' if label else ""
+        return (f"""<div class="sub">{title}
+          <div class="main">{esc(core.fmt_value(pk, real))} <span>/ {esc(core.fmt_value(pk, target))}</span></div>
+          <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
+          <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}
+            <span class="chip" style="margin-left:auto">{chip}</span></div>
+          {bar(rate)}</div>""", real, target)
+
+    def product_card(key: str, tools: bool = True) -> str:
+        pkeys = core.PARTS.get(key)
+        if pkeys:
+            blocks = [block_html(pk, core.PART_NAMES[pk]) for pk in pkeys]
+            body = "".join(b[0] for b in blocks)
+            real_all, target_all = sum(b[1] for b in blocks), sum(b[2] for b in blocks)
+            legacy = core.num(totals.get(key))
+            if legacy:  # data yang tercatat sebelum produk dipecah
+                body += (f'<div class="legacy">Data sebelum dipecah: {esc(core.fmt_value(key, legacy))} '
+                         '(tetap dihitung di poin karyawan)</div>')
+        else:
+            body, real_all, target_all = block_html(key)[0], totals[key], core.num(targets.get(key))
+        rate = core.product_achievement(real_all, target_all)
         return f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(PRODUCT_LABELS[key].upper())}</div>{TOOLS_HTML if tools else ""}</div>
-          <div class="main">{esc(core.fmt_value(key, real))} <span>/ {esc(core.fmt_value(key, target))}</span></div>
-          <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>{parts_html}
-          <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}
-            <span class="chip" style="margin-left:auto">{chip}</span></div>
-          {bar(rate)}
+          {body}
         </div>"""
 
     def apply_card_drop(ev) -> bool:
@@ -944,7 +1003,8 @@ with tab_sum:
     apply_card_drop(ss.get("cards_sortable"))
     order = [k for k in state["productOrder"] if k in core.CARD_KEYS]
     try:
-        ret = cards_component.sortable_cards([{"key": k, "html": product_card(k)} for k in order],
+        ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": max(1, len(core.PARTS.get(k, [])))}
+                                              for k in order],
                                              CSS + theme_css, key="cards_sortable")
         if apply_card_drop(ret):
             st.rerun()
