@@ -355,9 +355,20 @@ def product_realization(records: list[dict]) -> dict:
     return totals
 
 
+def last_recorded(records: list[dict], key: str):
+    """Nilai terakhir yang tercatat (bukan nol) untuk satu produk: (nilai, 'YYYY-MM-DD') atau None.
+    Aturannya sama dengan realisasi Persen di product_realization (input terbaru yang dipakai)."""
+    best = None
+    for r in records:
+        v, d = num(r.get(key)), str(r.get("date") or "")
+        if v and d and (best is None or d >= best[1]):
+            best = (v, d)
+    return best
+
+
 def card_summary(key: str, totals: dict, targets: dict) -> dict:
     """Ringkasan satu kartu. Kartu dengan bagian bersatuan sama (bukan persen) -> jumlah gabungan;
-    satuan campur/persen -> rata-rata capaian bagian (angka gabungan tidak bermakna)."""
+    satuan campur/persen -> rata-rata capaian bagian (angka gabungan tidak bermakna) + bagian terendah ("lowest")."""
     pkeys = PARTS.get(key)
     if not pkeys:
         real, target = num(totals.get(key)), num(targets.get(key))
@@ -367,7 +378,9 @@ def card_summary(key: str, totals: dict, targets: dict) -> dict:
     if len(units) == 1 and "persen" not in units:
         real, target = sum(num(totals.get(p)) for p in pkeys), sum(num(targets.get(p)) for p in pkeys)
         return {"real": real, "target": target, "rate": product_achievement(real, target), "uniform": True}
-    return {"real": 0.0, "target": 0.0, "rate": sum(rates) / len(rates), "uniform": False}
+    low_i = min(range(len(pkeys)), key=lambda i: rates[i])  # bagian dengan capaian terendah (yang menarik turun)
+    lowest = (pkeys[low_i], rates[low_i]) if len(pkeys) > 1 and max(rates) - rates[low_i] > 1e-9 else None
+    return {"real": 0.0, "target": 0.0, "rate": sum(rates) / len(rates), "uniform": False, "lowest": lowest}
 
 
 def product_achievement(realization: float, target: float) -> float:

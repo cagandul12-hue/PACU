@@ -10,6 +10,7 @@ import html as _html
 import inspect
 import json
 import os
+import re
 from datetime import date, timedelta
 
 import streamlit as st
@@ -273,6 +274,19 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .ptotal{margin:8px 0 2px;font-size:13px;font-weight:800;color:var(--gray);letter-spacing:.2px}
 .ptc .ptotal b{color:var(--head);font-weight:900}
 .ptc .ptotal.green b{color:var(--green)}.ptc .ptotal.orange b{color:var(--orange)}.ptc .ptotal.red b{color:var(--red)}
+.ptc .plow{margin:0 0 2px;font-size:12px;font-weight:700;color:var(--gray)}
+.ptc .plow b{font-weight:900}
+.ptc .plow.green b{color:var(--green)}.ptc .plow.orange b{color:var(--orange)}.ptc .plow.red b{color:var(--red)}
+/* Editor bagian produk (dialog Edit Produk): baris ringkas, tombol ▲▼ besar, sorotan bagian yang baru dipindah */
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ptmv_"]){flex-wrap:nowrap!important;align-items:stretch!important;gap:.4rem!important}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ptmv_"])>[data-testid="stColumn"]{min-width:0!important}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ptmv_"])>[data-testid="stColumn"]:nth-child(n+2){flex:0 0 52px!important;width:52px!important}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ptmv_"])>[data-testid="stColumn"]:first-child{flex:1 1 auto!important}
+[class*="st-key-ptmv_"] button{width:100%;min-height:48px;font-size:18px;padding:0}
+[class*="st-key-ptsum_"] button{width:100%;min-height:48px;justify-content:flex-start;text-align:left;padding:.4rem .9rem}
+[class*="st-key-ptsum_"] button p{text-align:left;white-space:normal;line-height:1.3;font-weight:700}
+[class*="_ptflash"]{animation:ptflash 1.8s ease-out;border-radius:12px}
+@keyframes ptflash{0%,35%{background:rgba(249,180,0,.35);box-shadow:0 0 0 3px rgba(249,180,0,.65)}100%{background:transparent;box-shadow:0 0 0 3px transparent}}
 .mnav-title{font-size:30px;font-weight:900;color:var(--head);text-align:center;line-height:1.15;letter-spacing:-.4px}
 .mnav-sub{color:var(--gray);font-size:12px;text-align:center;margin-top:2px}
 [data-testid="stHorizontalBlock"]:has(.mnav-mark){flex-wrap:nowrap!important;align-items:center!important;gap:.5rem!important}
@@ -577,6 +591,23 @@ def new_part(name: str, weight=None, unit=None) -> dict:
     return {"key": "pt_" + core.uid()[3:11], "name": name, "weight": weight, "unit": unit}
 
 
+MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+
+
+def short_date(iso_s: str) -> str:
+    """'2026-12-02' -> '2 Des' (tahun ikut ditulis bila bukan tahun ini)."""
+    d = date.fromisoformat(iso_s)
+    return f"{d.day} {MONTH_ABBR[d.month - 1]}" + ("" if d.year == core.today_local().year else f" {d.year}")
+
+
+def input_label(key: str, month: str, weight=None) -> str:
+    """Label kolom input. Produk Persen berisi *nilai terbaru* (bukan tambahan), jadi labelnya dibedakan."""
+    w = f" (×{fmt_num(weight)})" if weight is not None else ""
+    if core.is_percent(key):
+        return f"{core.label_at(key, month)} · Nilai terbaru (%){w}"
+    return core.product_label(key, month) + w
+
+
 MONTH_NAMES = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September",
                "Oktober", "November", "Desember"]
 
@@ -624,23 +655,37 @@ def clear_part_rows(prefix: str) -> None:
 
 
 def cb_part_move(prefix: str, tok: str, delta: int) -> None:
-    order = st.session_state.get(f"{prefix}_order", [])
+    ss = st.session_state
+    order = ss.get(f"{prefix}_order", [])
     if tok in order:
         i = order.index(tok)
         j = i + delta
         if 0 <= j < len(order):
             order[i], order[j] = order[j], order[i]
+            ss[f"{prefix}_flash"] = tok  # bagian ini disorot sebentar & digulir ke layar pada render berikutnya
+            ss[f"{prefix}_flashn"] = ss.get(f"{prefix}_flashn", 0) + 1
+
+
+def cb_part_toggle(prefix: str, tok: str) -> None:
+    """Buka/tutup rincian satu bagian."""
+    ss = st.session_state
+    opened = ss.setdefault(f"{prefix}_open", set())
+    opened.symmetric_difference_update({tok})
 
 
 def cb_part_add(prefix: str) -> None:
     ss = st.session_state
     ss[f"{prefix}_seq"] = ss.get(f"{prefix}_seq", 0) + 1
-    ss.setdefault(f"{prefix}_order", []).append(f"n:{ss[f'{prefix}_seq']}")
+    tok = f"n:{ss[f'{prefix}_seq']}"
+    ss.setdefault(f"{prefix}_order", []).append(tok)
+    ss.setdefault(f"{prefix}_open", set()).add(tok)  # bagian baru langsung terbuka agar bisa diisi
 
 
 def cb_part_remove(prefix: str, tok: str) -> None:
     ss = st.session_state
     ss[f"{prefix}_order"] = [t for t in ss.get(f"{prefix}_order", []) if t != tok]
+    ss.get(f"{prefix}_drafts", {}).pop(tok, None)
+    ss.get(f"{prefix}_open", set()).discard(tok)
     for k in [k for k in ss if str(k).startswith(f"{prefix}_") and f"_{tok}|" in str(k)]:
         del ss[k]
 
@@ -652,9 +697,52 @@ def default_target(unit: str, base) -> int:
     return max(1, int(core.num(base)))
 
 
+PART_UNIT_SHORT = {"jumlah": "Jumlah", "rupiah": "Rupiah", "persen": "Persen"}
+
+
+def _md_plain(s: str) -> str:
+    """Escape karakter markdown agar nama bagian tampil apa adanya di label tombol."""
+    return "".join("\\" + c if c in "\\*_`[]~$" else c for c in s)
+
+
+def part_summary(d: dict) -> str:
+    """Ringkas satu bagian, mis. 'Ureg · Jumlah · 74 · bobot 1'."""
+    unit = d["unit"]
+    tgt = int(d["target"])
+    tgt_txt = core.fmt_rp_short(tgt) if unit == "rupiah" else (core.fmt_pct(tgt) if unit == "persen" else core.fmt_num(tgt))
+    name = d["name"].strip()
+    head = _md_plain(name) if name else "⚠ Nama belum diisi"
+    txt = f"{head} · {PART_UNIT_SHORT[unit]} · {tgt_txt} · bobot {core.fmt_num(d['weight'])}"
+    return f"🗑️ ~~{txt}~~ (akan dihapus)" if d["delete"] else txt
+
+
+def scroll_into_view(selector: str) -> None:
+    """Gulirkan elemen (cari lewat selector CSS) ke dalam layar bila perlu. Gagal = diabaikan (hanya kosmetik)."""
+    js = ("setTimeout(function(){try{var e=%s.querySelector(%s);if(e)e.scrollIntoView({block:'nearest'});}"
+          "catch(x){}},80);")
+    try:
+        if "unsafe_allow_javascript" in inspect.signature(st.html).parameters:  # Streamlit baru: skrip jalan di halaman
+            st.html("<script>" + js % ("document", json.dumps(selector)) + "</script>", unsafe_allow_javascript=True)
+        else:  # Streamlit lama: lewat iframe kecil yang menjangkau halaman induk
+            import streamlit.components.v1 as components
+            components.html("<script>" + js % ("window.parent.document", json.dumps(selector)) + "</script>", height=0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _row_box(key: str):
+    """Kotak per bagian; 'key' dipakai CSS untuk sorotan. Streamlit lama tanpa key: kotak biasa."""
+    try:
+        return st.container(border=True, key=key)
+    except TypeError:
+        return st.container(border=True)
+
+
 def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, def_t, def_w) -> list[dict]:
-    """Editor bagian produk: urutan bisa diubah (▲▼), tiap bagian punya satuan sendiri, bagian baru bisa
-    ditambah/dibuang bebas sebelum disimpan. `existing` = [{key,name,target,weight,unit}] dalam urutan tampil.
+    """Editor bagian produk. Tiap bagian = satu baris ringkas ("Ureg · Jumlah · 74 · bobot 1") yang bisa dibuka
+    untuk mengubah nama, satuan, target, dan bobot. Urutan diubah dengan ▲▼ (bagian yang baru dipindah disorot).
+    Isian disimpan di session_state (`{prefix}_drafts`) sehingga tidak hilang saat baris ditutup.
+    `existing` = [{key,name,target,weight,unit}] dalam urutan tampil.
     Mengembalikan baris sesuai urutan di layar: {key|None, name, unit, target, weight, delete}."""
     ss = st.session_state
     ex = {p["key"]: p for p in existing}
@@ -665,36 +753,64 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
     order = [t for t in order if t.startswith("n:") or t[2:] in ex]
     order += [f"k:{k}" for k in ex if f"k:{k}" not in order]
     ss[ok] = order
+    drafts = ss.setdefault(f"{prefix}_drafts", {})
+    opened = ss.setdefault(f"{prefix}_open", set())
+    flash_tok = ss.pop(f"{prefix}_flash", None)  # sorotan hanya sekali, tepat setelah ▲▼ ditekan
+    flash_n = ss.get(f"{prefix}_flashn", 0)
+
+    def init_target(d: dict, unit: str) -> int:
+        if d["p"] and unit == d["u0"]:
+            return max(1, int(core.num(d["p"]["target"])))  # satuan tidak berubah: pakai target tersimpan
+        return default_target(unit, def_t if unit == def_unit else 1)
+
     out = []
     for i, tok in enumerate(list(order)):
         p = ex.get(tok[2:]) if tok.startswith("k:") else None
-        sx = f"{tok}|{month}"
-        with st.container(border=True):
-            r1, r2, r3, r4 = st.columns([5, 1, 1, 2], vertical_alignment="bottom")
-            pn = r1.text_input("Nama bagian", value=p["name"] if p else "", key=f"{prefix}_n_{sx}",
-                               placeholder="Contoh: Ureg")
-            r2.button("▲", key=f"{prefix}_up_{sx}", help="Naikkan", disabled=i == 0,
-                      on_click=cb_part_move, args=(prefix, tok, -1))
-            r3.button("▼", key=f"{prefix}_dn_{sx}", help="Turunkan", disabled=i == len(order) - 1,
-                      on_click=cb_part_move, args=(prefix, tok, 1))
-            if p:
-                pdel = r4.checkbox("Hapus", key=f"{prefix}_d_{sx}")
-            else:
-                pdel = False
-                r4.button("🗑️ Buang", key=f"{prefix}_x_{sx}", help="Buang bagian ini",
-                          on_click=cb_part_remove, args=(prefix, tok))
+        d = drafts.get(tok)
+        if d is None:
             u0 = p["unit"] if p else def_unit
-            c1, c2, c3 = st.columns([3, 3, 2])
-            unit = c1.selectbox("Satuan", core.UNIT_KEYS, index=core.UNIT_KEYS.index(u0),
-                                format_func=core.UNIT_LABELS.get, key=f"{prefix}_u_{sx}")
-            base_t = p["target"] if p and unit == u0 else (def_t if unit == def_unit else 1)
-            pt = c2.number_input("Target cabang", min_value=1, step=1_000_000 if unit == "rupiah" else 1,
-                                 value=default_target(unit, base_t), key=f"{prefix}_t_{sx}|{unit}")
-            w0 = p["weight"] if p else def_w
-            pw = c3.number_input("Bobot", min_value=0.0, step=0.5, format="%g", value=float(core.num(w0)),
-                                 key=f"{prefix}_w_{sx}")
-        out.append({"key": p["key"] if p else None, "name": " ".join((pn or "").split()), "unit": unit,
-                    "target": int(pt), "weight": pw, "delete": pdel})
+            d = {"p": p, "u0": u0, "name": p["name"] if p else "", "unit": u0, "target": 0,
+                 "weight": float(core.num(p["weight"] if p else def_w)), "delete": False}
+            d["target"] = init_target(d, u0)
+            drafts[tok] = d
+        sx = f"{tok}|{month}"
+        safe = re.sub(r"[^A-Za-z0-9_]", "_", tok)
+        is_open = tok in opened
+        flashed = tok == flash_tok
+        box = _row_box(f"{prefix}_ptflash{flash_n}_{safe}" if flashed else f"{prefix}_ptrow_{safe}")
+        with box:
+            r1, r2, r3 = st.columns([8, 1, 1], vertical_alignment="center")
+            r1.button(("▾  " if is_open else "▸  ") + part_summary(d), key=f"ptsum_{prefix}_{sx}",
+                      help="Klik untuk membuka / menutup rincian",
+                      on_click=cb_part_toggle, args=(prefix, tok))
+            r2.button("▲", key=f"ptmv_up_{prefix}_{sx}", help="Naikkan", disabled=i == 0,
+                      on_click=cb_part_move, args=(prefix, tok, -1))
+            r3.button("▼", key=f"ptmv_dn_{prefix}_{sx}", help="Turunkan", disabled=i == len(order) - 1,
+                      on_click=cb_part_move, args=(prefix, tok, 1))
+            if is_open:
+                d["name"] = st.text_input("Nama bagian", value=d["name"], key=f"{prefix}_n_{sx}",
+                                          placeholder="Contoh: Ureg")
+                c1, c2, c3 = st.columns([3, 3, 2])
+                unit = c1.selectbox("Satuan", core.UNIT_KEYS, index=core.UNIT_KEYS.index(d["unit"]),
+                                    format_func=core.UNIT_LABELS.get, key=f"{prefix}_u_{sx}")
+                t_val = d["target"] if unit == d["unit"] else init_target(d, unit)
+                d["target"] = int(c2.number_input("Target cabang", min_value=1,
+                                                  step=1_000_000 if unit == "rupiah" else 1,
+                                                  value=t_val, key=f"{prefix}_t_{sx}|{unit}"))
+                d["unit"] = unit
+                d["weight"] = c3.number_input("Bobot", min_value=0.0, step=0.5, format="%g",
+                                              value=float(d["weight"]), key=f"{prefix}_w_{sx}")
+                if p:
+                    d["delete"] = st.checkbox("Hapus bagian ini", value=d["delete"], key=f"{prefix}_d_{sx}")
+                else:
+                    st.button("🗑️ Buang bagian ini", key=f"{prefix}_x_{sx}", help="Buang bagian ini",
+                              on_click=cb_part_remove, args=(prefix, tok))
+        if flashed:  # gulir ke bagian yang baru dipindah supaya tidak hilang dari layar
+            scroll_into_view(f'[class*="{prefix}_ptflash{flash_n}_"]')
+        if tok in drafts:  # bagian yang dibuang lewat tombol sudah hilang dari drafts: jangan ikut dihitung
+            out.append({"key": p["key"] if p else None, "name": " ".join((d["name"] or "").split()),
+                        "unit": d["unit"], "target": int(d["target"]), "weight": d["weight"],
+                        "delete": d["delete"]})
     st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_part_add, args=(prefix,))
     return out
 
@@ -781,7 +897,7 @@ def edit_product_dialog(key: str, month: str) -> None:
     unit0 = core.PRODUCT_UNITS.get(key, "jumlah")
     rows = []
     if part_keys:
-        st.markdown("**Bagian produk** · tiap bagian punya satuan, target, dan bobot sendiri; urutan diubah dengan ▲ ▼")
+        st.markdown("**Bagian produk** · klik satu baris untuk membuka rinciannya; urutan diubah dengan ▲ ▼")
         existing = [{"key": pk, "name": core.name_at(pk, month), "target": core.num(tg_m.get(pk)),
                      "weight": core.weight_for(pk, month), "unit": core.PRODUCT_UNITS.get(pk, unit0)}
                     for pk in part_keys]
@@ -1201,7 +1317,7 @@ def edit_dialog(rid: str) -> None:
     cols = st.columns(5)
     edit_keys = core.display_keys([rec])
     for i, k in enumerate(edit_keys):
-        vals[k] = product_input(cols[i % 5], k, core.product_label(k, core.month_of(rec.get("date"))),
+        vals[k] = product_input(cols[i % 5], k, input_label(k, core.month_of(rec.get("date"))),
                                 value=qty(k, rec.get(k)), key=f"ed_{k}_{rid}")
     remarks = st.text_input("Remark / Status", value=rec.get("remarks", ""), key=f"ed_r_{rid}")
     new_rec = {"id": rid, "date": d.isoformat(), "employeeName": name, "group": group,
@@ -1454,6 +1570,10 @@ with tab_sum:
         elif pkeys:  # satuan campur / persen: rata-rata capaian
             total_line = (f'<div class="ptotal {core.status_class(rate)}">Rata-rata capaian bagian · '
                           f'<b>{fmt_pct(rate)}</b></div>')
+            low = summ.get("lowest")  # bagian yang paling menarik rata-rata turun
+            if low:
+                total_line += (f'<div class="plow {core.status_class(low[1])}">Terendah: '
+                               f'<b>{esc(core.name_at(low[0], view_month))} {fmt_pct(low[1])}</b></div>')
         return f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
@@ -1564,9 +1684,17 @@ with tab_in:
             pbox = st.container(key="prod_inputs")
         except TypeError:  # Streamlit lama tanpa key pada container: tampil satu kolom
             pbox = st.container()
+        f_month = core.month_of(ss.get("f_date"))
         for i, key in enumerate(core.INPUT_KEYS):
-            product_input(pbox, key, f"{core.product_label(key, core.month_of(ss.get('f_date')))} (×{fmt_num(core.weight_for(key, core.month_of(ss.get('f_date'))))})",
-                          key=f"f_{key}")
+            label = input_label(key, f_month, core.weight_for(key, f_month))
+            if core.is_percent(key):  # input + keterangan nilai terakhir dalam satu sel agar grid tidak bergeser
+                cell = pbox.container()
+                product_input(cell, key, label, key=f"f_{key}")
+                last = core.last_recorded(all_records, key)
+                cell.caption(f"Terakhir tercatat: {fmt_pct(last[0])} pada {short_date(last[1])}" if last
+                             else "Belum ada nilai tercatat")
+            else:
+                product_input(pbox, key, label, key=f"f_{key}")
         st.text_input("Remark / Status", key="f_remarks",
                       placeholder="Contoh: pending dokumen / follow-up ulang")
         draft = {k_: qty(k_, ss.get(f"f_{k_}")) for k_ in PRODUCT_KEYS}
