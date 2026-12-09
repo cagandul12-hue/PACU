@@ -102,6 +102,24 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
     INPUT_KEYS[:] = [pk for k in CARD_KEYS for pk in (PARTS.get(k) or [k])]
 
 
+def group_cards(state: dict) -> list:
+    """Kelompokkan kartu produk per kategori sesuai urutan kartu. Hasil: [(kategori | None, [kunci kartu])].
+    Tanpa kategori sama sekali -> satu kelompok tanpa judul. Produk tanpa kategori masuk 'Tanpa Kategori' di akhir.
+    Kategori yang masih kosong tidak ditampilkan."""
+    order = [k for k in (state.get("productOrder") or []) if k in CARD_KEYS]
+    order += [k for k in CARD_KEYS if k not in order]
+    cats = state.get("categories") or []
+    if not cats:
+        return [(None, order)]
+    pc = state.get("productCategory") or {}
+    out = [(ct, [k for k in order if pc.get(k) == ct["id"]]) for ct in cats]
+    ids = {ct["id"] for ct in cats}
+    rest = [k for k in order if pc.get(k) not in ids]
+    if rest:
+        out.append(({"id": "", "name": "Tanpa Kategori"}, rest))
+    return [(ct, ks) for ct, ks in out if ks]
+
+
 def card_realization(totals: dict, key: str) -> float:
     """Realisasi kartu = nilai produk itu sendiri (data lama) + jumlah seluruh bagiannya."""
     return num(totals.get(key)) + sum(num(totals.get(p)) for p in PARTS.get(key, []))
@@ -746,10 +764,20 @@ def normalize_state(data: dict | None) -> dict:
         if k in CARD_KEYS and k not in order:
             order.append(k)
     order += [k for k in CARD_KEYS if k not in order]  # produk baru otomatis di urutan paling akhir
+    categories, cat_names = [], set()  # kategori kartu produk (mis. Kredit Consumer, DPK), urutannya = urutan tampil
+    for ct in _as_list(data.get("categories")):
+        nm, cid = _clean_name(ct.get("name")), str(ct.get("id") or "")
+        if not nm or not cid.startswith("ct_") or nm.casefold() in cat_names or any(x["id"] == cid for x in categories):
+            continue
+        cat_names.add(nm.casefold())
+        categories.append({"id": cid, "name": nm})
+    valid_ct = {x["id"] for x in categories}
+    raw_pc = data.get("productCategory") if isinstance(data.get("productCategory"), dict) else {}
+    product_category = {k: v for k, v in raw_pc.items() if k in CARD_KEYS and v in valid_ct}
     return {"employees": employees, "records": records, "productTargets": targets,
             "customProducts": customs, "productWeights": weights, "productNames": names,
             "removedProducts": removed, "productOrder": order, "productParts": parts, "targetHistory": target_history, "weightHistory": weight_history,
-            "nameHistory": name_history,
+            "nameHistory": name_history, "categories": categories, "productCategory": product_category,
             "lastUpdate": data.get("lastUpdate")}
 
 
@@ -823,6 +851,8 @@ class FirebaseStore:
             "targetHistory": state.get("targetHistory") or None,
             "weightHistory": state.get("weightHistory") or None,
             "nameHistory": state.get("nameHistory") or None,
+            "categories": state.get("categories") or None,
+            "productCategory": state.get("productCategory") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)

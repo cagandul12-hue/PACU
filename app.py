@@ -33,7 +33,7 @@ st.set_page_config(page_title=f"{APP_NAME} · {APP_TAGLINE}",
 # ----------------------------------------------------------------------------
 # Penyimpanan (JSON lokal, atau Firebase bila dikonfigurasi di secrets)
 # ----------------------------------------------------------------------------
-APP_VERSION = "2026-12-08-v13"
+APP_VERSION = "2026-12-08-v14"
 
 
 def read_secrets() -> tuple[dict, str | None]:
@@ -220,8 +220,11 @@ box-shadow:0 10px 22px rgba(15,87,183,.28)}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]{min-width:0!important}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:first-child{flex:1 1 auto!important;width:auto!important}
 [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:last-child{flex:0 0 46px!important;width:46px!important}
-[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:nth-child(2){flex:0 0 auto!important;width:auto!important}
-.st-key-bulk_target_btn button{white-space:nowrap}
+[data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:not(:first-child):not(:last-child){flex:0 0 auto!important;width:auto!important}
+.st-key-bulk_target_btn button,.st-key-cat_btn button{white-space:nowrap}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ct_up_"]){flex-wrap:nowrap!important;align-items:flex-end!important;gap:.4rem!important}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ct_up_"])>[data-testid="stColumn"]{min-width:0!important;flex:0 0 auto!important;width:auto!important}
+[data-testid="stHorizontalBlock"]:has([class*="st-key-ct_up_"])>[data-testid="stColumn"]:first-child{flex:1 1 auto!important}
 .st-key-add_product_btn{display:flex;justify-content:flex-end}
 .st-key-add_product_btn button{width:46px;height:46px;min-height:46px;border-radius:14px;padding:0;
 box-shadow:0 8px 18px rgba(10,47,115,.30);transition:transform .15s,box-shadow .15s}
@@ -404,8 +407,8 @@ color:var(--head)!important;border:1px solid var(--bd)!important}
  .sec-head{margin:14px 0 8px;gap:2px 10px}.sec-head h3{font-size:17px}.sec-head span{font-size:12px}
  [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn){flex-wrap:wrap!important;gap:.5rem!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:first-child{flex:1 1 100%!important;width:100%!important}
- [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:nth-child(2){flex:1 1 auto!important}
- .st-key-bulk_target_btn button{width:100%}
+ [data-testid="stHorizontalBlock"]:has(.st-key-add_product_btn)>[data-testid="stColumn"]:not(:first-child):not(:last-child){flex:1 1 auto!important}
+ .st-key-bulk_target_btn button,.st-key-cat_btn button{width:100%;padding:.4rem .5rem;font-size:13px}
  /* kartu */
  .cards4{grid-template-columns:repeat(2,1fr);gap:10px}
  .gcard{padding:12px 13px;border-radius:16px}.gcard .top{flex-direction:column;align-items:flex-start;gap:4px}.gcard .big{font-size:22px}.gcard .sub{font-size:11px}
@@ -426,7 +429,11 @@ color:var(--head)!important;border:1px solid var(--bd)!important}
  input,textarea,div[data-baseweb="select"] *{font-size:16px!important}
  [data-testid="stNumberInput"] button{min-width:42px}
  .st-key-prod_inputs{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ [data-testid="stExpanderDetails"]{padding-left:.25rem!important;padding-right:.25rem!important}
 }
+[data-testid="stHorizontalBlock"]:has(.st-key-ct_save),[data-testid="stHorizontalBlock"]:has(.st-key-bt_save){flex-wrap:nowrap!important;gap:.5rem!important}
+[data-testid="stHorizontalBlock"]:has(.st-key-ct_save)>[data-testid="stColumn"],[data-testid="stHorizontalBlock"]:has(.st-key-bt_save)>[data-testid="stColumn"]{min-width:0!important;width:auto!important}
+[data-testid="stHorizontalBlock"]:has(.st-key-ct_save)>[data-testid="stColumn"]:nth-child(3){display:none}
 .st-key-prod_inputs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem 1rem}
 .st-key-prod_inputs label p{white-space:normal!important;line-height:1.25}
 .st-key-prod_inputs>[data-testid="stElementContainer"]{min-width:0}
@@ -703,6 +710,13 @@ def edit_product_dialog(key: str, month: str) -> None:
     unit_lbl = " (Rp)" if rupiah else ""
     step = 1_000_000 if rupiah else 1
     name = st.text_input("Nama produk", value=core.name_at(key, month), key=f"ep_n_{key}_{month}")
+    cat_sel = None
+    if state.get("categories"):
+        ids = [""] + [ct["id"] for ct in state["categories"]]
+        cname = {"": "Tanpa kategori", **{ct["id"]: ct["name"] for ct in state["categories"]}}
+        cur = state.get("productCategory", {}).get(key, "")
+        cat_sel = st.selectbox("Kategori", ids, index=ids.index(cur) if cur in ids else 0,
+                               format_func=cname.get, key=f"ep_c_{key}")
     tg_m = core.targets_at(state, month)  # target yang berlaku pada bulan yang sedang dilihat
     st.info(f"Perubahan **nama, target, dan bobot** berlaku mulai **{month_label(month)}** dan bulan-bulan berikutnya "
             "(sampai diubah lagi). Bulan sebelumnya tidak berubah. Pilih bulan lain lewat filter Periode "
@@ -797,6 +811,11 @@ def edit_product_dialog(key: str, month: str) -> None:
             else:
                 state["productParts"].pop(key, None)
             set_name_history(state, month, key, nm, core.name_at(key, pm))  # nama kartu berlaku mulai bulan ini
+            if cat_sel is not None:
+                if cat_sel:
+                    state.setdefault("productCategory", {})[key] = cat_sel
+                else:
+                    state.get("productCategory", {}).pop(key, None)
             if not part_keys:  # bobot & target kartu hanya diatur di sini bila belum punya bagian
                 set_history(state, "weightHistory", month, key, weight, core.weight_for(key, pm))
                 set_history(state, "targetHistory", month, key, int(target), core.targets_at(state, pm).get(key))
@@ -806,6 +825,103 @@ def edit_product_dialog(key: str, month: str) -> None:
             st.rerun()
     if b2.button("Batal", key=f"ep_no_{key}"):
         clear_part_rows(f"epn_{key}")
+        st.rerun()
+
+
+def cb_ct_move(cid: str, delta: int) -> None:
+    rows = st.session_state["ct_rows"]
+    i = rows.index(cid)
+    j = i + delta
+    if 0 <= j < len(rows):
+        rows[i], rows[j] = rows[j], rows[i]
+
+
+def cb_ct_del(cid: str) -> None:
+    st.session_state["ct_rows"].remove(cid)
+
+
+def cb_ct_add() -> None:
+    ss = st.session_state
+    cid = "ct_" + core.uid()[3:11]
+    ss["ct_rows"].append(cid)
+    ss[f"ct_n_{cid}"] = ""
+    ss[f"ct_p_{cid}"] = []
+
+
+def cb_ct_sample() -> None:
+    """Isi contoh: Kredit Consumer (kosong) dan DPK (berisi Deposito bila ada)."""
+    ss = st.session_state
+    for nm in ("Kredit Consumer", "DPK"):
+        cb_ct_add()
+        cid = ss["ct_rows"][-1]
+        ss[f"ct_n_{cid}"] = nm
+        if nm == "DPK" and "deposito" in core.CARD_KEYS:
+            ss[f"ct_p_{cid}"] = ["deposito"]
+
+
+def open_categories_dialog(state: dict) -> None:
+    ss = st.session_state
+    for k_ in [k_ for k_ in ss if str(k_).startswith(("ct_n_", "ct_p_"))]:
+        ss.pop(k_, None)
+    ss["ct_rows"] = []
+    for ct in state.get("categories", []):
+        ss["ct_rows"].append(ct["id"])
+        ss[f"ct_n_{ct['id']}"] = ct["name"]
+        ss[f"ct_p_{ct['id']}"] = [k for k in core.CARD_KEYS if state.get("productCategory", {}).get(k) == ct["id"]]
+    categories_dialog()
+
+
+@st.dialog("Kelola Kategori Produk", width="large")
+def categories_dialog() -> None:
+    ss = st.session_state
+    state = load_state()
+    rows = ss.get("ct_rows", [])
+    labels = {k: core.label_at(k, view_month) for k in core.CARD_KEYS}
+    st.caption("Kelompokkan kartu produk supaya lebih mudah dibaca, misalnya **Kredit Consumer** dan **DPK**. "
+               "Satu produk hanya bisa ada di satu kategori. Produk yang belum dipilih masuk ke “Tanpa Kategori”. "
+               "Untuk memindahkan produk, hapus dulu dari kategori lama.")
+    if not rows:
+        st.info("Belum ada kategori. Tambahkan kategori pertama, atau pakai contoh lalu ubah namanya sesuai kebutuhan.")
+        st.button("✨ Pakai contoh: Kredit Consumer & DPK", key="ct_sample", on_click=cb_ct_sample)
+    for i, cid in enumerate(rows):
+        with st.container(border=True):
+            r = st.columns([6, 1, 1, 1], vertical_alignment="bottom")
+            r[0].text_input("Nama kategori", key=f"ct_n_{cid}", placeholder="Contoh: Kredit Consumer")
+            r[1].button("▲", key=f"ct_up_{cid}", disabled=i == 0, on_click=cb_ct_move, args=(cid, -1), help="Naikkan")
+            r[2].button("▼", key=f"ct_dn_{cid}", disabled=i == len(rows) - 1, on_click=cb_ct_move, args=(cid, 1), help="Turunkan")
+            r[3].button("🗑️", key=f"ct_del_{cid}", on_click=cb_ct_del, args=(cid,), help="Hapus kategori (produknya tidak ikut terhapus)")
+            own = list(ss.get(f"ct_p_{cid}", []))
+            taken = {k for o in rows if o != cid for k in ss.get(f"ct_p_{o}", [])}
+            opts = [k for k in core.CARD_KEYS if k in own or k not in taken]
+            ss[f"ct_p_{cid}"] = [k for k in own if k in opts]
+            st.multiselect("Produk dalam kategori", opts, key=f"ct_p_{cid}", format_func=labels.get,
+                           placeholder="Pilih produk…")
+    st.button("＋ Tambah kategori", key="ct_add", on_click=cb_ct_add)
+    b1, b2, _ = st.columns([1, 1, 2])
+    if b1.button("Simpan", type="primary", key="ct_save"):
+        cats, mapping, seen = [], {}, set()
+        for cid in rows:
+            nm = " ".join((ss.get(f"ct_n_{cid}") or "").split())
+            if not nm:
+                st.warning("Nama kategori tidak boleh kosong (hapus barisnya bila tidak dipakai).")
+                return
+            if nm.casefold() in seen:
+                st.warning(f"Nama kategori “{nm}” kembar. Gunakan nama yang berbeda.")
+                return
+            seen.add(nm.casefold())
+            cats.append({"id": cid, "name": nm})
+            for k in ss.get(f"ct_p_{cid}", []):
+                if k in core.CARD_KEYS:
+                    mapping[k] = cid
+        state["categories"], state["productCategory"] = cats, mapping
+        commit(state)
+        for k_ in [k_ for k_ in ss if str(k_).startswith(("ct_n_", "ct_p_"))]:
+            ss.pop(k_, None)
+        ss.pop("ct_rows", None)
+        flash(f"✅ Kategori disimpan ({len(cats)} kategori)." if cats else "✅ Semua kategori dihapus.")
+        st.rerun()
+    if b2.button("Batal", key="ct_cancel"):
+        ss.pop("ct_rows", None)
         st.rerun()
 
 
@@ -909,6 +1025,11 @@ def render_add_panel(state: dict) -> None:
         a1, a2 = st.columns([2, 1])
         p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)", key="ap_name")
         p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"], key="ap_unit")
+        p_cat = ""
+        if state.get("categories"):
+            ids = [""] + [ct["id"] for ct in state["categories"]]
+            cname = {"": "Tanpa kategori", **{ct["id"]: ct["name"] for ct in state["categories"]}}
+            p_cat = st.selectbox("Kategori (opsional)", ids, format_func=cname.get, key="ap_cat")
         b1, b2 = st.columns(2)
         p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key="ap_target")
         p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key="ap_weight")
@@ -925,7 +1046,7 @@ def render_add_panel(state: dict) -> None:
         cancel = c2.button("Batal", key="ap_cancel")
         if cancel:
             clear_part_rows("apn")
-            for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight"):
+            for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat"):
                 st.session_state.pop(k_, None)
             st.session_state["show_add"] = False
             st.rerun()
@@ -958,6 +1079,8 @@ def render_add_panel(state: dict) -> None:
                                                 "unit": "rupiah" if rupiah_new else "jumlah", "weight": pw_})
                 state["productTargets"][key] = tgt if tgt > 0 else 1
                 state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
+                if p_cat:
+                    state.setdefault("productCategory", {})[key] = p_cat
                 try:
                     commit(state)
                     saved = load_state()  # baca ulang untuk memastikan benar-benar tersimpan
@@ -969,7 +1092,7 @@ def render_add_panel(state: dict) -> None:
                              "Cek kotak “🔧 Cek koneksi penyimpanan” di bagian bawah halaman.")
                     return
                 clear_part_rows("apn")
-                for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight"):
+                for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat"):
                     st.session_state.pop(k_, None)
                 st.session_state["show_add"] = False
                 flash(f"✅ Produk {name} ditambahkan.")
@@ -1227,9 +1350,11 @@ with tab_sum:
         </div>"""
     md(f'<div class="cards4">{cards}</div>')
 
-    hd1, hd_bt, hd2 = st.columns([9, 3, 1], vertical_alignment="center")
+    hd1, hd_cat, hd_bt, hd2 = st.columns([7, 2.2, 3, 1], vertical_alignment="center")
     with hd1:
         section("Target & Realisasi Produk", f"Realisasi dari seluruh input pada periode terpilih · {target_note}")
+    if hd_cat.button("🗂️ Kategori", key="cat_btn", help="Kelompokkan kartu produk (mis. Kredit Consumer, DPK)"):
+        open_categories_dialog(state)
     if hd_bt.button("🗓️ Atur Target Bulanan", key="bulk_target_btn", help="Ubah target dan bobot semua produk sekaligus"):
         ss["bt_month"] = view_month if view_month in m_opts else m_opts[0]
         ss.pop("bt_copy", None)
@@ -1283,14 +1408,23 @@ with tab_sum:
           {body}
         </div>"""
 
-    def apply_card_drop(ev) -> bool:
+    def card_rate(key: str) -> float:
+        pk = core.PARTS.get(key)
+        if pk:
+            real, target = sum(totals[p] for p in pk), sum(core.num(targets.get(p)) for p in pk)
+        else:
+            real, target = totals[key], core.num(targets.get(key))
+        return core.product_achievement(real, target)
+
+    def apply_card_drop(ev, keyset: set, comp_key: str) -> bool:
         """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
-        if not isinstance(ev, dict) or ev.get("n") == ss.get("_drop_n"):
+        dkey = f"_drop_n_{comp_key}"
+        if not isinstance(ev, dict) or ev.get("n") == ss.get(dkey):
             return False
-        ss["_drop_n"] = ev.get("n")
+        ss[dkey] = ev.get("n")
         action, pkey = ev.get("action"), ev.get("key")
         if action in ("edit", "delete") and pkey in core.CARD_KEYS:
-            for part in ("n", "w", "t", "p"):
+            for part in ("n", "w", "t", "p", "c"):
                 ss.pop(f"ep_{part}_{pkey}", None)  # form edit selalu mulai dari data tersimpan
             clear_part_rows(f"epn_{pkey}")
             if action == "edit":
@@ -1298,23 +1432,40 @@ with tab_sum:
             else:
                 delete_product_dialog(pkey)
             return False
-        new = [k for k in (ev.get("order") or []) if k in core.CARD_KEYS]
-        if len(new) != len(core.CARD_KEYS) or set(new) != set(core.CARD_KEYS) or new == state["productOrder"]:
+        new = [k for k in (ev.get("order") or []) if k in keyset]
+        cur = [k for k in state["productOrder"] if k in keyset]
+        if len(new) != len(keyset) or set(new) != keyset or new == cur:
             return False
-        state["productOrder"] = new
+        it = iter(new)  # urutan baru hanya mengisi posisi kartu kelompok ini; kelompok lain tidak berubah
+        state["productOrder"] = [next(it) if k in keyset else k for k in state["productOrder"]]
         commit(state)
         return True
 
-    apply_card_drop(ss.get("cards_sortable"))
-    order = [k for k in state["productOrder"] if k in core.CARD_KEYS]
-    try:
-        ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": max(1, len(core.PARTS.get(k, [])))}
-                                              for k in order],
-                                             CSS + theme_css, key="cards_sortable")
-        if apply_card_drop(ret):
-            st.rerun()
-    except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
-        md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in order)}</div>')
+    def render_cards(keyset: set, comp_key: str) -> None:
+        apply_card_drop(ss.get(comp_key), keyset, comp_key)
+        order = [k for k in state["productOrder"] if k in keyset]
+        try:
+            ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": max(1, len(core.PARTS.get(k, [])))}
+                                                  for k in order],
+                                                 CSS + theme_css, key=comp_key)
+            if apply_card_drop(ret, keyset, comp_key):
+                st.rerun()
+        except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
+            md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in order)}</div>')
+
+    from contextlib import nullcontext
+    groups = core.group_cards(state)
+    for cat, gkeys in groups:
+        if cat is None:  # belum ada kategori: tampilan satu kelompok seperti biasa
+            render_cards(set(gkeys), "cards_sortable")
+            continue
+        rates = [card_rate(k) for k in gkeys]
+        avg = sum(min(r, 100) for r in rates) / len(rates)  # tiap produk dihitung maksimal 100%
+        dot = {"green": "🟢", "orange": "🟠", "red": "🔴"}.get(core.status_class(avg), "⚪")
+        nm = str(cat["name"]).replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
+        label = f"{dot} **{nm}** · {fmt_pct(avg)} · {sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai"
+        with st.expander(label, expanded=True):
+            render_cards(set(gkeys), f"cards_sortable_{cat['id'] or 'none'}")
     h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
     h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
     if h2.button("↺ Reset urutan", key="reset_order"):
@@ -1583,7 +1734,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     st.file_uploader("Impor JSON", type=["json"], key="import_file")
