@@ -49,7 +49,9 @@ PRODUCT_LABELS = {
 # Dict/list di bawah diubah *di tempat* oleh apply_catalog() agar semua fungsi hitung ikut membaca produk terbaru.
 _BASE_POINTS = dict(PRODUCT_POINTS)
 _BASE_LABELS = dict(PRODUCT_LABELS)
-PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah" atau "rupiah"
+PRODUCT_UNITS = {k: "jumlah" for k in PRODUCT_KEYS}  # "jumlah", "rupiah", atau "persen"
+UNIT_LABELS = {"jumlah": "Jumlah", "rupiah": "Rupiah (Rp)", "persen": "Persen (%)"}
+UNIT_KEYS = list(UNIT_LABELS)
 
 # Satu kartu produk boleh terdiri dari beberapa "bagian" (mis. Kopra = Ureg + Usak). Setiap bagian punya kolom input
 # sendiri, target & bobot sendiri (satuan ikut kartu induk), dan tampil sebagai blok di dalam satu kartu.
@@ -93,7 +95,7 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
             if pw is None:
                 PART_INHERIT.add(pk)
             PRODUCT_LABELS[pk] = f"{PRODUCT_LABELS[parent]} {p['name']}"
-            PRODUCT_UNITS[pk] = PRODUCT_UNITS[parent]
+            PRODUCT_UNITS[pk] = p.get("unit") if p.get("unit") in UNIT_LABELS else PRODUCT_UNITS[parent]  # satuan sendiri
             PART_PARENT[pk] = parent
             PART_NAMES[pk] = p["name"]
             PARTS.setdefault(parent, []).append(pk)
@@ -139,6 +141,15 @@ def is_rupiah(key: str) -> bool:
     return PRODUCT_UNITS.get(key) == "rupiah"
 
 
+def is_percent(key: str) -> bool:
+    return PRODUCT_UNITS.get(key) == "persen"
+
+
+def unit_suffix(key: str) -> str:
+    """Penanda satuan untuk judul kolom/input: ' (Rp)' / ' (%)' / '' (jumlah)."""
+    return {"rupiah": " (Rp)", "persen": " (%)"}.get(PRODUCT_UNITS.get(key), "")
+
+
 def name_at(key: str, month: str | None = None) -> str:
     """Nama kartu (atau nama pendek bagian) yang berlaku pada bulan tertentu."""
     name = PART_NAMES[key] if key in PART_PARENT else PRODUCT_LABELS[key]
@@ -158,13 +169,15 @@ def label_at(key: str, month: str | None = None) -> str:
 
 def product_label(key: str, month: str | None = None) -> str:
     """Nama produk untuk judul kolom/input; produk Rupiah diberi tanda (Rp)."""
-    return (label_at(key, month) if month else PRODUCT_LABELS[key]) + (" (Rp)" if is_rupiah(key) else "")
+    return (label_at(key, month) if month else PRODUCT_LABELS[key]) + unit_suffix(key)
 
 
 def fmt_value(key: str, n, short: bool = True) -> str:
     """Format angka sesuai satuan produk: jumlah biasa atau Rupiah (ringkas/lengkap)."""
     if is_rupiah(key):
         return fmt_rp_short(n) if short else fmt_rp(n)
+    if is_percent(key):
+        return fmt_pct(n)
     return fmt_num(n)
 
 
@@ -326,11 +339,35 @@ def product_status_text(rate: float) -> str:
 
 
 def product_realization(records: list[dict]) -> dict:
+    """Realisasi per produk. Jumlah & Rupiah dijumlahkan; Persen = nilai input terakhir pada periode
+    (persentase adalah posisi/level, jadi tidak dijumlahkan)."""
     totals = {k: 0.0 for k in PRODUCT_KEYS}
+    last_d = {}
     for r in records:
+        d = str(r.get("date") or "")
         for k in PRODUCT_KEYS:
-            totals[k] += num(r.get(k))
+            v = num(r.get(k))
+            if PRODUCT_UNITS.get(k) == "persen":
+                if v and d >= last_d.get(k, ""):
+                    totals[k], last_d[k] = v, d
+            else:
+                totals[k] += v
     return totals
+
+
+def card_summary(key: str, totals: dict, targets: dict) -> dict:
+    """Ringkasan satu kartu. Kartu dengan bagian bersatuan sama (bukan persen) -> jumlah gabungan;
+    satuan campur/persen -> rata-rata capaian bagian (angka gabungan tidak bermakna)."""
+    pkeys = PARTS.get(key)
+    if not pkeys:
+        real, target = num(totals.get(key)), num(targets.get(key))
+        return {"real": real, "target": target, "rate": product_achievement(real, target), "uniform": True}
+    units = {PRODUCT_UNITS.get(p) for p in pkeys}
+    rates = [product_achievement(totals.get(p), targets.get(p)) for p in pkeys]
+    if len(units) == 1 and "persen" not in units:
+        real, target = sum(num(totals.get(p)) for p in pkeys), sum(num(targets.get(p)) for p in pkeys)
+        return {"real": real, "target": target, "rate": product_achievement(real, target), "uniform": True}
+    return {"real": 0.0, "target": 0.0, "rate": sum(rates) / len(rates), "uniform": False}
 
 
 def product_achievement(realization: float, target: float) -> float:
@@ -380,8 +417,15 @@ def aggregate_by_employee(employees, records, include_empty=False, months: int =
         # Sama seperti web asli: group = group pada input terakhir (urutan simpan).
         row["group"] = r.get("group") or row["group"]
         row["target"] = target_of(row["group"]) * months
+        d = str(r.get("date") or "")
+        pdates = row.setdefault("_pd", {})
         for k in PRODUCT_KEYS:
-            row[k] += num(r.get(k))
+            v = num(r.get(k))
+            if PRODUCT_UNITS.get(k) == "persen":  # persen: nilai terakhir, bukan jumlah
+                if v and d >= pdates.get(k, ""):
+                    row[k], pdates[k] = v, d
+            else:
+                row[k] += v
         row["point"] += point_of(r)  # per input, agar bobot tiap bulan benar
         row["count"] += 1
     result = []
@@ -459,6 +503,11 @@ def period_targets(state: dict, months: list) -> dict:
     for m in months:
         for k, v in targets_at(state, m).items():
             total[k] = total.get(k, 0) + num(v)
+    if months:  # target persen tidak dijumlah antar bulan: pakai target bulan terakhir periode
+        last = targets_at(state, months[-1])
+        for k in total:
+            if is_percent(k):
+                total[k] = num(last.get(k))
     return {k: (int(v) if v % 1 == 0 else v) for k, v in total.items()}
 
 
@@ -647,7 +696,7 @@ def normalize_state(data: dict | None) -> dict:
         seen.add(key)
         w = num(c.get("weight"))
         customs.append({"key": key, "name": name,
-                        "unit": "rupiah" if c.get("unit") == "rupiah" else "jumlah",
+                        "unit": c.get("unit") if c.get("unit") in UNIT_LABELS else "jumlah",
                         "weight": int(w) if w % 1 == 0 else round(w, 2)})
     legacy = {}  # migrasi dari fitur 'Target Tambahan' lama: jadi produk biasa (realisasi diisi lewat input harian)
     for c in _as_list(data.get("customTargets")):
@@ -697,7 +746,8 @@ def normalize_state(data: dict | None) -> dict:
                 pw = None
             if pw is not None:
                 pw = int(pw) if pw % 1 == 0 else round(pw, 2)
-            used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm, "weight": pw})
+            pu = p.get("unit") if p.get("unit") in UNIT_LABELS else None  # None = ikut satuan kartu induk
+            used_pk.add(pk); seen_n.add(nm.casefold()); out.append({"key": pk, "name": nm, "weight": pw, "unit": pu})
         if out:
             parts[parent] = out
     all_keys = set(_BASE_POINTS) | {c["key"] for c in customs} | used_pk  # kunci yang boleh punya riwayat

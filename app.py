@@ -499,14 +499,26 @@ TOOLS_HTML = ('<div class="tools"><button type="button" class="tool-btn" data-ac
 
 def product_input(col, product_key: str, label: str, **kw):
     """number_input yang menyesuaikan satuan: Rupiah memakai langkah besar."""
+    if core.is_percent(product_key):  # persen: boleh desimal (mis. 72,5)
+        if "value" in kw:
+            kw["value"] = float(kw["value"] or 0)
+        return col.number_input(label, min_value=kw.pop("min_value", 0.0), step=0.5, format="%g", **kw)
     step = 1_000_000 if core.is_rupiah(product_key) else 1
     return col.number_input(label, min_value=kw.pop("min_value", 0), step=step, **kw)
+
+
+def qty(key: str, v):
+    """Nilai input sesuai satuan: persen bisa desimal, selain itu bilangan bulat."""
+    n = core.num(v)
+    if core.is_percent(key):
+        return int(n) if n % 1 == 0 else round(n, 2)
+    return int(n)
 
 
 def _reset_numbers() -> None:
     ss = st.session_state
     for k in PRODUCT_KEYS:
-        ss[f"f_{k}"] = 0
+        ss[f"f_{k}"] = 0.0 if core.is_percent(k) else 0
     ss["f_remarks"] = ""
 
 
@@ -547,7 +559,7 @@ def cb_save_record(force_no_emp: bool = False) -> None:
     rec = {"id": core.uid(), "date": ss["f_date"].isoformat(), "employeeName": emp["name"] if emp else "",
            "group": ss.get("f_group") or GROUPS[0], "remarks": (ss.get("f_remarks") or "").strip()}
     for k in PRODUCT_KEYS:
-        rec[k] = int(ss.get(f"f_{k}") or 0) if k in core.INPUT_KEYS else 0
+        rec[k] = qty(k, ss.get(f"f_{k}")) if k in core.INPUT_KEYS else 0
     if not any(rec[k] for k in PRODUCT_KEYS):
         flash("⚠️ Isi minimal satu produk (jumlah lebih dari 0).")
         return
@@ -560,9 +572,9 @@ def cb_save_record(force_no_emp: bool = False) -> None:
     flash(f"✅ Tersimpan: {emp_label(rec['employeeName'])} · {fmt_num(core.point_of(rec))} poin")
 
 
-def new_part(name: str, weight=None) -> dict:
-    """Bagian baru; weight kosong = ikut bobot kartu induk."""
-    return {"key": "pt_" + core.uid()[3:11], "name": name, "weight": weight}
+def new_part(name: str, weight=None, unit=None) -> dict:
+    """Bagian baru; weight/unit kosong = ikut kartu induk."""
+    return {"key": "pt_" + core.uid()[3:11], "name": name, "weight": weight, "unit": unit}
 
 
 MONTH_NAMES = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September",
@@ -604,19 +616,6 @@ def prev_month(month: str) -> str:
     return core.month_of(core.month_range(month)[0] - timedelta(days=1))
 
 
-def cb_add_part_row(prefix: str) -> None:
-    ss = st.session_state
-    ss[f"{prefix}_seq"] = ss.get(f"{prefix}_seq", 0) + 1
-    ss.setdefault(f"{prefix}_rows", []).append(ss[f"{prefix}_seq"])
-
-
-def cb_del_part_row(prefix: str, rid: int) -> None:
-    ss = st.session_state
-    ss[f"{prefix}_rows"] = [r for r in ss.get(f"{prefix}_rows", []) if r != rid]
-    for sfx in ("n", "t", "w"):
-        ss.pop(f"{prefix}_{sfx}_{rid}", None)
-
-
 def clear_part_rows(prefix: str) -> None:
     """Buang semua baris bagian sementara (belum disimpan) milik form dengan prefix ini."""
     ss = st.session_state
@@ -624,23 +623,79 @@ def clear_part_rows(prefix: str) -> None:
         del ss[k]
 
 
-def new_part_rows(prefix: str, unit_lbl: str, step: int, def_t, def_w) -> list[tuple]:
-    """Baris bagian baru yang bisa ditambah/dibuang bebas sebelum disimpan. Mengembalikan [(nama, target, bobot)]."""
+def cb_part_move(prefix: str, tok: str, delta: int) -> None:
+    order = st.session_state.get(f"{prefix}_order", [])
+    if tok in order:
+        i = order.index(tok)
+        j = i + delta
+        if 0 <= j < len(order):
+            order[i], order[j] = order[j], order[i]
+
+
+def cb_part_add(prefix: str) -> None:
     ss = st.session_state
+    ss[f"{prefix}_seq"] = ss.get(f"{prefix}_seq", 0) + 1
+    ss.setdefault(f"{prefix}_order", []).append(f"n:{ss[f'{prefix}_seq']}")
+
+
+def cb_part_remove(prefix: str, tok: str) -> None:
+    ss = st.session_state
+    ss[f"{prefix}_order"] = [t for t in ss.get(f"{prefix}_order", []) if t != tok]
+    for k in [k for k in ss if str(k).startswith(f"{prefix}_") and f"_{tok}|" in str(k)]:
+        del ss[k]
+
+
+def default_target(unit: str, base) -> int:
+    """Target awal yang masuk akal setelah satuan dipilih (persen -> 100)."""
+    if unit == "persen":
+        return 100
+    return max(1, int(core.num(base)))
+
+
+def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, def_t, def_w) -> list[dict]:
+    """Editor bagian produk: urutan bisa diubah (▲▼), tiap bagian punya satuan sendiri, bagian baru bisa
+    ditambah/dibuang bebas sebelum disimpan. `existing` = [{key,name,target,weight,unit}] dalam urutan tampil.
+    Mengembalikan baris sesuai urutan di layar: {key|None, name, unit, target, weight, delete}."""
+    ss = st.session_state
+    ex = {p["key"]: p for p in existing}
+    ok = f"{prefix}_order"
+    order = ss.get(ok)
+    if order is None:
+        order = [f"k:{k}" for k in ex]
+    order = [t for t in order if t.startswith("n:") or t[2:] in ex]
+    order += [f"k:{k}" for k in ex if f"k:{k}" not in order]
+    ss[ok] = order
     out = []
-    for rid in list(ss.get(f"{prefix}_rows", [])):
+    for i, tok in enumerate(list(order)):
+        p = ex.get(tok[2:]) if tok.startswith("k:") else None
+        sx = f"{tok}|{month}"
         with st.container(border=True):
-            r1, r2 = st.columns([5, 1], vertical_alignment="bottom")
-            pn = r1.text_input("Nama bagian", key=f"{prefix}_n_{rid}", placeholder="Contoh: Ureg")
-            r2.button("🗑️", key=f"{prefix}_x_{rid}", help="Buang bagian ini",
-                      on_click=cb_del_part_row, args=(prefix, rid))
-            r3, r4 = st.columns(2)
-            pt = r3.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
-                                 value=max(1, int(core.num(def_t))), key=f"{prefix}_t_{rid}")
-            pw = r4.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
-                                 value=float(core.num(def_w)), key=f"{prefix}_w_{rid}")
-        out.append((" ".join((pn or "").split()), int(pt), pw))
-    st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_add_part_row, args=(prefix,))
+            r1, r2, r3, r4 = st.columns([5, 1, 1, 2], vertical_alignment="bottom")
+            pn = r1.text_input("Nama bagian", value=p["name"] if p else "", key=f"{prefix}_n_{sx}",
+                               placeholder="Contoh: Ureg")
+            r2.button("▲", key=f"{prefix}_up_{sx}", help="Naikkan", disabled=i == 0,
+                      on_click=cb_part_move, args=(prefix, tok, -1))
+            r3.button("▼", key=f"{prefix}_dn_{sx}", help="Turunkan", disabled=i == len(order) - 1,
+                      on_click=cb_part_move, args=(prefix, tok, 1))
+            if p:
+                pdel = r4.checkbox("Hapus", key=f"{prefix}_d_{sx}")
+            else:
+                pdel = False
+                r4.button("🗑️ Buang", key=f"{prefix}_x_{sx}", help="Buang bagian ini",
+                          on_click=cb_part_remove, args=(prefix, tok))
+            u0 = p["unit"] if p else def_unit
+            c1, c2, c3 = st.columns([3, 3, 2])
+            unit = c1.selectbox("Satuan", core.UNIT_KEYS, index=core.UNIT_KEYS.index(u0),
+                                format_func=core.UNIT_LABELS.get, key=f"{prefix}_u_{sx}")
+            base_t = p["target"] if p and unit == u0 else (def_t if unit == def_unit else 1)
+            pt = c2.number_input("Target cabang", min_value=1, step=1_000_000 if unit == "rupiah" else 1,
+                                 value=default_target(unit, base_t), key=f"{prefix}_t_{sx}|{unit}")
+            w0 = p["weight"] if p else def_w
+            pw = c3.number_input("Bobot", min_value=0.0, step=0.5, format="%g", value=float(core.num(w0)),
+                                 key=f"{prefix}_w_{sx}")
+        out.append({"key": p["key"] if p else None, "name": " ".join((pn or "").split()), "unit": unit,
+                    "target": int(pt), "weight": pw, "delete": pdel})
+    st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_part_add, args=(prefix,))
     return out
 
 
@@ -723,64 +778,58 @@ def edit_product_dialog(key: str, month: str) -> None:
             "\"Per bulan\" untuk mengubah bulan tersebut.", icon="🗓️")
     part_keys = list(core.PARTS.get(key, []))
     weight = target = 0
-    new_rows = []
-    edits = {}
+    unit0 = core.PRODUCT_UNITS.get(key, "jumlah")
+    rows = []
     if part_keys:
-        st.markdown("**Bagian produk** · tiap bagian punya target dan bobot sendiri")
-        for pk in part_keys:
-            with st.container(border=True):
-                r1, r2 = st.columns([3, 1], vertical_alignment="bottom")
-                pn = r1.text_input("Nama bagian", value=core.name_at(pk, month), key=f"ep_pn_{pk}_{month}")
-                pdel = r2.checkbox("Hapus", key=f"ep_pd_{pk}")
-                r3, r4 = st.columns(2)
-                pt = r3.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
-                                     value=max(1, int(core.num(tg_m.get(pk)))), key=f"ep_pt_{pk}_{month}")
-                pw = r4.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
-                                     value=float(core.weight_for(pk, month)), key=f"ep_pw_{pk}_{month}")
-                edits[pk] = (pn, pt, pw, pdel)
-        new_rows = new_part_rows(f"epn_{key}", unit_lbl, step,
-                                 tg_m.get(key), core.weight_for(key, month))
-        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Tambahkan sebanyak yang diperlukan, "
-                   "lalu tekan Simpan sekali. Menghapus bagian menyembunyikan datanya dari hitungan "
-                   "(data di database tidak dihapus). Menghapus semua bagian mengembalikan kartu ke satu blok.")
+        st.markdown("**Bagian produk** · tiap bagian punya satuan, target, dan bobot sendiri; urutan diubah dengan ▲ ▼")
+        existing = [{"key": pk, "name": core.name_at(pk, month), "target": core.num(tg_m.get(pk)),
+                     "weight": core.weight_for(pk, month), "unit": core.PRODUCT_UNITS.get(pk, unit0)}
+                    for pk in part_keys]
+        rows = part_editor(f"epn_{key}", existing, month, unit0, tg_m.get(key), core.weight_for(key, month))
+        st.caption("Tambahkan sebanyak yang diperlukan, lalu tekan Simpan sekali. Mengganti satuan bagian mengubah cara "
+                   "hitung & tampilannya (data lama tetap tersimpan); isi ulang targetnya. Untuk satuan Persen, "
+                   "realisasi = input terbaru pada periode, bukan dijumlah. Menghapus bagian menyembunyikan datanya "
+                   "dari hitungan. Menghapus semua bagian mengembalikan kartu ke satu blok.")
     else:
         c1, c2 = st.columns(2)
         weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
                                  value=float(core.weight_for(key, month)), key=f"ep_w_{key}_{month}")
-        target = c2.number_input("Target cabang" + unit_lbl, min_value=1, step=step,
-                                 value=max(1, int(core.num(tg_m.get(key)))), key=f"ep_t_{key}_{month}")
-        st.caption(f"Satuan: {'Rupiah' if rupiah else 'Jumlah'} (tidak dapat diubah). Bobot = poin karyawan per 1 satuan "
-                   "(isi 0 bila tidak menambah poin); mengubah bobot menghitung ulang poin seluruh data lama.")
+        target = c2.number_input("Target cabang" + core.unit_suffix(key), min_value=1,
+                                 step=1_000_000 if core.is_rupiah(key) else 1,
+                                 value=default_target(unit0, tg_m.get(key)), key=f"ep_t_{key}_{month}")
+        st.caption(f"Satuan: {core.UNIT_LABELS[unit0]} (satuan kartu tidak dapat diubah; bagian boleh punya satuan sendiri). "
+                   "Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin); mengubah bobot menghitung "
+                   "ulang poin seluruh data lama.")
         st.markdown("**Bagian produk (opsional)**")
-        st.caption("Pecah kartu ini menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan target dan bobot "
-                   "sendiri. Tambahkan sebanyak yang diperlukan, lalu tekan Simpan sekali.")
-        new_rows = new_part_rows(f"epn_{key}", unit_lbl, step, target, weight)
+        st.caption("Pecah kartu ini menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan satuan, target dan "
+                   "bobot sendiri. Tambahkan sebanyak yang diperlukan, lalu tekan Simpan sekali.")
+        rows = part_editor(f"epn_{key}", [], month, unit0, target, weight)
     b1, b2 = st.columns(2)
     if b1.button("Simpan", type="primary", key=f"ep_ok_{key}"):
         nm = " ".join((name or "").split())
         own = [key, *part_keys]
         taken = {core.label_at(k, month).casefold() for k in PRODUCT_LABELS if k not in own}
-        kept, errs = [], []
+        errs = []
         old_parts = {p["key"]: p for p in state["productParts"].get(key, [])}
-        for pk in part_keys:
-            pn, pt, pw, pdel = edits[pk]
-            pn = " ".join((pn or "").split())
-            if pdel:
+        final = []
+        for r in rows:
+            if r["delete"]:
                 continue
-            if not pn:
-                errs.append("Nama bagian tidak boleh kosong (centang Hapus bila ingin menghapusnya).")
-            kept.append({"key": pk, "name": old_parts[pk]["name"], "weight": old_parts[pk].get("weight"),
-                         "_n": pn, "_t": int(pt), "_w": pw, "_old": True})
-        added = []
-        for pn, pt, pw in new_rows:
-            if not pn:
-                errs.append("Nama bagian baru belum diisi (isi namanya atau buang barisnya dengan tombol 🗑️).")
+            if not r["name"]:
+                errs.append("Nama bagian belum diisi (isi namanya, centang Hapus, atau buang barisnya).")
                 continue
-            p = new_part(pn, int(pw) if pw % 1 == 0 else round(pw, 2))
-            p["_t"] = pt
-            added.append(p)
+            w = r["weight"]
+            if r["key"]:
+                old = old_parts[r["key"]]
+                same_unit = r["unit"] == core.PRODUCT_UNITS.get(r["key"], unit0)
+                final.append({"key": r["key"], "name": old["name"], "weight": old.get("weight"),
+                              "unit": old.get("unit") if same_unit else r["unit"],
+                              "_n": r["name"], "_t": r["target"], "_w": w, "_old": True})
+            else:
+                p = new_part(r["name"], int(w) if w % 1 == 0 else round(w, 2), r["unit"])
+                p["_t"] = r["target"]
+                final.append(p)
         pm = prev_month(month)
-        final = kept + added
         eff_names = [p.get("_n", p["name"]) for p in final]  # nama bagian yang berlaku pada bulan ini
         names_cf = [n.casefold() for n in eff_names]
         clash = parts_label_clash(nm, eff_names, own_keys=own, month=month)
@@ -976,7 +1025,7 @@ def bulk_target_dialog(month_opts: list) -> None:
             "Bobot": st.column_config.NumberColumn("Bobot", min_value=0.0, step=0.5, format="%g", required=True),
         }, **_editor_width_kw())
     st.caption("Target = target cabang untuk satu bulan. Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin). "
-               "Produk bertanda (Rp) memakai satuan Rupiah. Produk yang punya bagian (misalnya Kopra) tampil per bagian.")
+               "Satuan: (Rp) = Rupiah, (%) = Persen (isi target mis. 100); tanpa tanda = Jumlah. Produk yang punya bagian (misalnya Kopra) tampil per bagian.")
     b1, b2, b3 = st.columns([1.5, 1, 1])
     b1.button(f"📋 Salin dari {month_label(pm)}", key="bt_copy_btn", on_click=cb_bt_copy, args=(month,))
     if b2.button("Simpan", type="primary", key="bt_save"):
@@ -1020,11 +1069,11 @@ def render_add_panel(state: dict) -> None:
     with st.container(border=True):
         st.markdown("**➕ Tambah Produk Baru**")
         st.caption("Produk baru langsung muncul di Input Harian, kartu target, leaderboard, dan laporan. "
-                   "Untuk produk Rupiah (mis. Fee Based Income) isi target dalam rupiah. "
+                   "Pilih satuan Jumlah, Rupiah (mis. Fee Based Income), atau Persen (realisasi = input terbaru). "
                    "Bobot poin = poin karyawan per 1 satuan; isi 0 bila tidak menambah poin.")
         a1, a2 = st.columns([2, 1])
         p_name = a1.text_input("Nama produk", placeholder="Contoh: Fee Based Income (FBI)", key="ap_name")
-        p_unit = a2.selectbox("Satuan", ["Jumlah", "Rupiah (Rp)"], key="ap_unit")
+        p_unit = a2.selectbox("Satuan", core.UNIT_KEYS, format_func=core.UNIT_LABELS.get, key="ap_unit")
         p_cat = ""
         if state.get("categories"):
             ids = [""] + [ct["id"] for ct in state["categories"]]
@@ -1034,13 +1083,11 @@ def render_add_panel(state: dict) -> None:
         p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key="ap_target")
         p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key="ap_weight")
         st.markdown("**Bagian produk (opsional)**")
-        st.caption("Pecah kartu menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan target dan bobot "
+        st.caption("Pecah kartu menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan satuan, target dan bobot "
                    "sendiri. Klik ＋ Tambah bagian sebanyak yang diperlukan, lalu tekan Tambah Produk sekali. "
                    "Bila ada bagian, target dan bobot di atas hanya menjadi nilai awal tiap bagian.")
-        rupiah_new = p_unit.startswith("Rupiah")
         tgt = core.parse_amount(p_target)
-        rows = new_part_rows("apn", " (Rp)" if rupiah_new else "", 1_000_000 if rupiah_new else 1,
-                             tgt or 1, p_weight)
+        rows = part_editor("apn", [], view_month, p_unit, tgt or 1, p_weight)
         c1, c2, _ = st.columns([1.2, 1, 3])
         ok = c1.button("Tambah Produk", type="primary", key="ap_ok")
         cancel = c2.button("Batal", key="ap_cancel")
@@ -1052,7 +1099,7 @@ def render_add_panel(state: dict) -> None:
             st.rerun()
         if ok:
             name = " ".join((p_name or "").split())
-            part_names = [r[0] for r in rows]
+            part_names = [r["name"] for r in rows]
             if not name:
                 st.warning("Nama produk wajib diisi.")
             elif name.casefold() in {core.label_at(k_, view_month).casefold() for k_ in PRODUCT_LABELS}:
@@ -1070,13 +1117,14 @@ def render_add_panel(state: dict) -> None:
                 pw_ = int(p_weight) if p_weight % 1 == 0 else round(p_weight, 2)
                 if rows:
                     plist = []
-                    for n, t_, w_ in rows:
-                        p = new_part(n, int(w_) if w_ % 1 == 0 else round(w_, 2))
+                    for r_ in rows:
+                        w_ = r_["weight"]
+                        p = new_part(r_["name"], int(w_) if w_ % 1 == 0 else round(w_, 2), r_["unit"])
                         plist.append(p)
-                        state["productTargets"][p["key"]] = t_
+                        state["productTargets"][p["key"]] = r_["target"]
                     state["productParts"][key] = plist
                 state["customProducts"].append({"key": key, "name": name,
-                                                "unit": "rupiah" if rupiah_new else "jumlah", "weight": pw_})
+                                                "unit": p_unit, "weight": pw_})
                 state["productTargets"][key] = tgt if tgt > 0 else 1
                 state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
                 if p_cat:
@@ -1154,10 +1202,10 @@ def edit_dialog(rid: str) -> None:
     edit_keys = core.display_keys([rec])
     for i, k in enumerate(edit_keys):
         vals[k] = product_input(cols[i % 5], k, core.product_label(k, core.month_of(rec.get("date"))),
-                                value=int(core.num(rec.get(k))), key=f"ed_{k}_{rid}")
+                                value=qty(k, rec.get(k)), key=f"ed_{k}_{rid}")
     remarks = st.text_input("Remark / Status", value=rec.get("remarks", ""), key=f"ed_r_{rid}")
     new_rec = {"id": rid, "date": d.isoformat(), "employeeName": name, "group": group,
-               "remarks": remarks.strip(), **{k: int(vals.get(k, 0)) for k in PRODUCT_KEYS}}
+               "remarks": remarks.strip(), **{k: qty(k, vals.get(k, 0)) for k in PRODUCT_KEYS}}
     p = core.point_of(new_rec)
     md(f'<div class="preview">{fmt_num(p)} base point · {fmt_pct(core.achievement_rate(p, group))}</div>')
     b1, b2, _ = st.columns([1, 1, 2])
@@ -1375,11 +1423,12 @@ with tab_sum:
         rate = core.product_achievement(real, target)
         remain = ("Target tercapai 🎉" if real >= target
                   else f"Kurang {core.fmt_value(pk, target - real, short=False)} lagi")
-        chip = ("Rupiah · " if core.is_rupiah(pk) else "") + f"Bobot {fmt_num(core.weight_for(pk, view_month))}"
+        uname = {"rupiah": "Rupiah", "persen": "Persen"}.get(core.PRODUCT_UNITS.get(pk), "")
+        chip = (uname + " · " if uname else "") + f"Bobot {fmt_num(core.weight_for(pk, view_month))}"
         title = f'<div class="sub-name">{esc(label.upper())}</div>' if label else ""
         return (f"""<div class="sub">{title}
           <div class="main">{esc(core.fmt_value(pk, real))} <span>/ {esc(core.fmt_value(pk, target))}</span></div>
-          <div class="hint">Realisasi / Target Cabang · {esc(remain)}</div>
+          <div class="hint">{"Realisasi terbaru" if core.is_percent(pk) else "Realisasi"} / Target Cabang · {esc(remain)}</div>
           <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}
             <span class="chip" style="margin-left:auto">{chip}</span></div>
           {bar(rate)}</div>""", real, target)
@@ -1396,11 +1445,15 @@ with tab_sum:
                          '(tetap dihitung di poin karyawan)</div>')
         else:
             body, real_all, target_all = block_html(key)[0], totals[key], core.num(targets.get(key))
-        rate = core.product_achievement(real_all, target_all)
+        summ = core.card_summary(key, totals, targets)
+        rate = summ["rate"]
         total_line = ""
-        if pkeys:  # kartu multi-bagian: ringkasan gabungan di bawah judul
-            total_line = (f'<div class="ptotal {core.status_class(rate)}">Total <b>{esc(core.fmt_value(pkeys[0], real_all))}'
-                          f'/{esc(core.fmt_value(pkeys[0], target_all))}</b> · <b>{fmt_pct(rate)}</b></div>')
+        if pkeys and summ["uniform"]:  # bagian bersatuan sama: ringkasan gabungan di bawah judul
+            total_line = (f'<div class="ptotal {core.status_class(rate)}">Total <b>{esc(core.fmt_value(pkeys[0], summ["real"]))}'
+                          f'/{esc(core.fmt_value(pkeys[0], summ["target"]))}</b> · <b>{fmt_pct(rate)}</b></div>')
+        elif pkeys:  # satuan campur / persen: rata-rata capaian
+            total_line = (f'<div class="ptotal {core.status_class(rate)}">Rata-rata capaian bagian · '
+                          f'<b>{fmt_pct(rate)}</b></div>')
         return f"""
         <div class="ptc {core.status_class(rate)}">
           <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
@@ -1409,12 +1462,7 @@ with tab_sum:
         </div>"""
 
     def card_rate(key: str) -> float:
-        pk = core.PARTS.get(key)
-        if pk:
-            real, target = sum(totals[p] for p in pk), sum(core.num(targets.get(p)) for p in pk)
-        else:
-            real, target = totals[key], core.num(targets.get(key))
-        return core.product_achievement(real, target)
+        return core.card_summary(key, totals, targets)["rate"]
 
     def apply_card_drop(ev, keyset: set, comp_key: str) -> bool:
         """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
@@ -1478,11 +1526,11 @@ with tab_sum:
         heads = ["Bulan", "Input", "Base Point", *[esc(core.name_at(k, view_month)) for k in core.CARD_KEYS]]
 
         def card_cell(k: str, tot: dict, tgt: dict) -> str:
+            sm = core.card_summary(k, tot, tgt)
             ks = core.PARTS.get(k) or [k]
-            real, target = sum(core.num(tot.get(x)) for x in ks), sum(core.num(tgt.get(x)) for x in ks)
-            rate = core.product_achievement(real, target)
-            return (f"<b>{esc(core.fmt_value(k, real))}</b> / {esc(core.fmt_value(k, target))}"
-                    f'<div style="margin-top:4px">{status_pill(rate)}</div>')
+            head = (f"<b>{esc(core.fmt_value(ks[0], sm['real']))}</b> / {esc(core.fmt_value(ks[0], sm['target']))}"
+                    if sm["uniform"] else "rata-rata")
+            return f'{head}<div style="margin-top:4px">{status_pill(sm["rate"])}</div>'
 
         rows_m = []
         for m in months:
@@ -1521,7 +1569,7 @@ with tab_in:
                           key=f"f_{key}")
         st.text_input("Remark / Status", key="f_remarks",
                       placeholder="Contoh: pending dokumen / follow-up ulang")
-        draft = {k_: int(ss.get(f"f_{k_}") or 0) for k_ in PRODUCT_KEYS}
+        draft = {k_: qty(k_, ss.get(f"f_{k_}")) for k_ in PRODUCT_KEYS}
         draft["date"] = ss["f_date"].isoformat() if ss.get("f_date") else ""
         p_draft = core.point_of(draft)
         md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
@@ -1670,7 +1718,7 @@ with tab_det:
 
         df = pd.DataFrame([{
             "Tanggal": r["date"], "Nama": emp_label(r["employeeName"]), "Group": r.get("group", ""),
-            **{core.product_label(key, view_month): int(core.num(r.get(key))) for key in core.display_keys(recs)},
+            **{core.product_label(key, view_month): qty(key, r.get(key)) for key in core.display_keys(recs)},
             "Base Point": core.point_of(r),
             "Achievement (%)": round(core.achievement_rate(core.point_of(r), r.get("group", "")), 1),
             "Remark": r.get("remarks") or "",
