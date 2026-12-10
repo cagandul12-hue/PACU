@@ -366,6 +366,20 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="stColumn"]:nth-child(2),
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]:nth-child(2){flex:1 1 auto!important}
 .ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
+/* kartu dengan beberapa bagian: tiap bagian dibuat ringkas (angka & status sebaris) supaya kartu tidak terlalu panjang */
+.ptc:not(.span-1) .sub{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;align-items:center;
+grid-template-areas:"name name" "main meta" "hint hint" "bar bar"}
+.ptc:not(.span-1) .sub-name{grid-area:name;margin-top:8px}
+.ptc:not(.span-1) .sub .main{grid-area:main;font-size:25px;margin:2px 0 0;white-space:nowrap}
+.ptc:not(.span-1) .sub .main span{font-size:14px}
+.ptc:not(.span-1) .sub .meta{grid-area:meta;justify-content:flex-end;gap:6px;margin:4px 0 0}
+.ptc:not(.span-1) .sub .meta>*{font-size:11.5px;padding:3px 9px}
+.ptc:not(.span-1) .sub .meta .chip{margin-left:0!important}
+.ptc:not(.span-1) .sub .hint{grid-area:hint;margin:2px 0 8px;font-size:11.5px}
+.ptc:not(.span-1) .sub>.bar{grid-area:bar;height:8px}
+.ptc:not(.span-1) .sub+.sub{margin-top:10px;padding-top:8px}
+.ptc:not(.span-1) .sub+.sub .sub-name{margin-top:0}
+.ptc:not(.span-1) .legacy{margin-top:10px;padding:6px 10px;font-size:11px}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
