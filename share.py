@@ -198,9 +198,32 @@ class _Canvas:
             self.rect(x, y, max(fw, h), h, color, r=h // 2)
 
 
+def _balance(hs: list[int]) -> list[int]:
+    """Bagi kartu ke 2 kolom (0/1) supaya kolom terpanjang sependek mungkin; urutan dalam kolom tetap.
+    Sama-sama seimbang -> pilih yang paling mirip urutan selang-seling (kiri, kanan, kiri, ...)."""
+    n = len(hs)
+    if n > 14:  # terlalu banyak untuk dicoba semua: ambil kolom terpendek satu per satu
+        out, tot = [], [0, 0]
+        for h in hs:
+            j = 0 if tot[0] <= tot[1] else 1
+            out.append(j)
+            tot[j] += h
+        return out
+    best, best_key = [0] * n, None
+    for mask in range(1 << n):
+        tot = [0, 0]
+        for i, h in enumerate(hs):
+            tot[(mask >> i) & 1] += h
+        alt = sum(1 for i in range(n) if ((mask >> i) & 1) != i % 2)  # selisih dari pola selang-seling
+        key = (max(tot), alt)
+        if best_key is None or key < best_key:
+            best_key, best = key, [(mask >> i) & 1 for i in range(n)]
+    return best
+
+
 def _card_height(c: dict) -> int:
     if not c["multi"]:
-        return 150
+        return 158
     h = 78 + (22 if c["sub"] else 0) + (22 if c["lowest"] else 0)
     return h + 58 * len(c["blocks"]) - 6
 
@@ -233,8 +256,9 @@ def _draw_card(cv: _Canvas, x: int, y: int, w: int, h: int, c: dict) -> None:
     yy += 8
     for b in c["blocks"]:
         bc = _COL[_status(b["rate"])]
-        cv.text(ix, yy, cv.fit(b["name"], 18, True, iw * 0.4), 18, True, _COL["ink"])
-        cv.text(x + w - 26, yy, f"{b['real']} / {b['target']} · {core.fmt_pct(b['rate'])}", 18, False, bc, "ra")
+        val = f"{b['real']} / {b['target']} · {core.fmt_pct(b['rate'])}"
+        cv.text(x + w - 26, yy, val, 18, False, bc, "ra")
+        cv.text(ix, yy, cv.fit(b["name"], 18, True, max(60, iw - cv.width(val, 18, False) - 16)), 18, True, _COL["ink"])
         cv.bar(ix, yy + 30, iw, 10, b["rate"], bc)
         yy += 58
 
@@ -250,13 +274,16 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
     layout = []
     for g in snap["cat_groups"]:
         head = 62 if g["name"] is not None else 52
-        rows = []
-        cards = g["cards"]
-        for i in range(0, len(cards), 2):
-            pair = cards[i:i + 2]
-            rows.append((pair, max(_card_height(c) for c in pair)))
-        layout.append((g, head, rows))
-        y += head + sum(h + 16 for _, h in rows) + 10
+        cards_g = g["cards"]
+        hs = [_card_height(c) + 16 for c in cards_g]
+        assign = _balance(hs)
+        heights, placed = [0, 0], []
+        for c, h, j in zip(cards_g, hs, assign):
+            placed.append((c, j, heights[j], h - 16))
+            heights[j] += h
+        body = max(heights) - 16 if cards_g else 0
+        layout.append((g, head, placed, body))
+        y += head + body + 10
     if snap["ranking"]:
         y += 52 + 76 * len(snap["ranking"]) + 20
     y += 70
@@ -279,9 +306,15 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
             logo_path = None
     if not logo_path or lx == PAD:
         cv.text(PAD, 40, snap["title"], 54, True, _COL["white"])
-        lx = PAD
-    cv.text(lx, 118 if lx == PAD else 62, snap["tagline"], 20, False, "#c9d8f2")
-    cv.text(W - PAD, 42, snap["period"], 36, True, _COL["white"], "ra")
+        cv.text(PAD, 118, snap["tagline"], 20, False, "#c9d8f2")
+        left_end = PAD + cv.width(snap["title"], 54, True)
+    else:
+        left_end = lx
+    avail = W - PAD - left_end - 30
+    psize = 36
+    while psize > 20 and cv.width(snap["period"], psize, True) > avail:
+        psize -= 2
+    cv.text(W - PAD, 42 + (36 - psize) // 2, cv.fit(snap["period"], psize, True, avail), psize, True, _COL["white"], "ra")
     cv.text(W - PAD, 96, snap["updated"], 18, False, "#c9d8f2", "ra")
     yy = 190
 
@@ -318,7 +351,8 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
     yy += 138 + 24
 
     # --- kartu produk ---
-    for g, head, rows in layout:
+    colx = [PAD, PAD + colw + 20]
+    for g, head, placed, body in layout:
         if g["name"] is not None:
             cv.rect(PAD, yy + 6, W - 2 * PAD, 46, _COL["navy"], r=14)
             cv.text(PAD + 20, yy + 16, cv.fit(g["name"], 22, True, 560), 22, True, _COL["white"])
@@ -327,11 +361,9 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
         else:
             cv.text(PAD, yy + 4, "Target & Realisasi Produk", 26, True, _COL["navy"])
         yy += head
-        for pair, h in rows:
-            for j, c in enumerate(pair):
-                _draw_card(cv, PAD + j * (colw + 20), yy, colw, h, c)
-            yy += h + 16
-        yy += 10
+        for c, j, off, h in placed:
+            _draw_card(cv, colx[j], yy + off, colw, h, c)
+        yy += body + 10
 
     # --- leaderboard ---
     if snap["ranking"]:
