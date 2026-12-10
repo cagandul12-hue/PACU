@@ -257,14 +257,16 @@ box-shadow:0 6px 18px rgba(6,43,99,.06);white-space:nowrap}
 .pulse{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 5px rgba(20,164,77,.14)}
 .pulse.off{background:var(--red);box-shadow:0 0 0 5px rgba(217,48,37,.14)}
 
-/* tabs */
-.stTabs [data-baseweb="tab-list"]{gap:8px;flex-wrap:wrap;border-bottom:none;margin-bottom:6px}
-.stTabs [data-baseweb="tab"]{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 18px;
-height:auto;font-weight:800;box-shadow:0 4px 12px rgba(6,43,99,.05)}
-.stTabs [data-baseweb="tab"] p{color:var(--head);font-weight:800;font-size:14px;margin:0}
-.stTabs [aria-selected="true"]{background:linear-gradient(135deg,#0a2f73,#0f57b7);border-color:transparent;
-box-shadow:0 10px 22px rgba(15,87,183,.28)}
-.stTabs [aria-selected="true"] p{color:#fff}
+/* tabs: menu utama dibuat menonjol (panel biru muda + tombol besar berbatas tegas) */
+.stTabs [data-baseweb="tab-list"]{gap:10px;flex-wrap:wrap;border-bottom:none;margin:4px 0 10px;padding:8px;
+background:var(--light-blue);border:1px solid var(--bd);border-radius:20px}
+.stTabs [data-baseweb="tab"]{background:var(--card);border:1.5px solid var(--bd);border-radius:14px;padding:11px 20px;
+height:auto;font-weight:800;box-shadow:0 3px 10px rgba(6,43,99,.10);transition:transform .12s,box-shadow .12s,border-color .12s}
+.stTabs [data-baseweb="tab"]:hover{transform:translateY(-1px);border-color:var(--blue)!important;box-shadow:0 8px 18px rgba(15,87,183,.18)}
+.stTabs [data-baseweb="tab"] p{color:var(--head);font-weight:800;font-size:15.5px;margin:0;letter-spacing:.1px}
+.stTabs [aria-selected="true"]{background:linear-gradient(135deg,#0a2f73,#0f57b7);border-color:transparent!important;
+box-shadow:0 10px 22px rgba(15,87,183,.35),inset 0 -4px 0 var(--yellow)}
+.stTabs [aria-selected="true"] p{color:#fff;font-weight:900}
 .stTabs [data-baseweb="tab-highlight"],.stTabs [data-baseweb="tab-border"]{display:none}
 
 /* section heading */
@@ -474,9 +476,9 @@ color:var(--head)!important;border:1px solid var(--bd)!important}
  .kpi .h{font-size:11px}.kpi .acc{margin-top:6px}.kpi:after{display:none}
  /* tab: satu baris, bisa digeser, tetap terlihat saat menggulir */
  header[data-testid="stHeader"]{background:var(--pg2)!important}
- .stTabs [role="tablist"]{flex-wrap:nowrap!important;gap:6px;position:sticky!important;top:3.6rem;z-index:30;padding:6px 0;
-   background:var(--pg2);box-shadow:0 6px 10px -8px rgba(6,43,99,.35)}
- .stTabs [role="tab"]{padding:7px 13px;white-space:nowrap;height:auto}.stTabs [role="tab"] p{font-size:13px}
+ .stTabs [role="tablist"]{flex-wrap:nowrap!important;gap:7px;position:sticky!important;top:3.6rem;z-index:30;padding:7px;
+   background:var(--light-blue);border-radius:16px;box-shadow:0 6px 12px -8px rgba(6,43,99,.45)}
+ .stTabs [role="tab"]{padding:9px 14px;white-space:nowrap;height:auto;border-radius:12px}.stTabs [role="tab"] p{font-size:14px}
  /* judul & navigasi bulan */
  .mnav-title{font-size:22px}
  .sec-head{margin:14px 0 8px;gap:2px 10px}.sec-head h3{font-size:17px}.sec-head span{font-size:12px}
@@ -1487,8 +1489,8 @@ live = "Menunggu penyimpanan" if (store_error or store is None) else store.label
 md(f"""
 <div class="topbar">
   <img src="data:image/png;base64,{logo_b64()}" alt="{APP_NAME} – {APP_TAGLINE}">
-  <div class="last-update"><span class="{dot}"></span>
-    <span>{esc(core.fmt_last_update(state.get("lastUpdate")))} · {esc(live)}</span></div>
+  <div class="last-update" title="{esc(live)}"><span class="{dot}"></span>
+    <span>{esc(core.fmt_last_update(state.get("lastUpdate")))}</span></div>
 </div>""")
 
 can_edit = is_unlocked()
