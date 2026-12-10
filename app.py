@@ -9,14 +9,17 @@ import base64
 import html as _html
 import inspect
 import json
+import hmac
 import os
 import re
+import time
 from datetime import date, timedelta
 
 import streamlit as st
 
 import core
 import cards_component
+import share
 from core import (GROUPS, PRODUCT_KEYS, PRODUCT_LABELS, PRODUCT_POINTS, TARGETS,
                   fmt_num, fmt_pct)
 
@@ -98,7 +101,58 @@ def load_state() -> dict:
     return store.load()
 
 
+class EditLocked(Exception):
+    """Dilempar bila ada yang mencoba menyimpan saat mode edit terkunci."""
+
+
+def _edit_pin() -> str:
+    """PIN mode edit dari Secrets (edit_pin). Kosong = kunci tidak dipakai (semua orang bisa mengedit)."""
+    sec, _err = read_secrets()
+    return str(sec.get("edit_pin") or "").strip().strip("\"'")
+
+
+LOCK_PIN = _edit_pin()
+LOCK_ON = bool(LOCK_PIN)
+UNLOCK_SECONDS = 60 * 60  # mode edit otomatis terkunci lagi setelah 1 jam
+
+
+def is_unlocked() -> bool:
+    if not LOCK_ON:
+        return True
+    at = st.session_state.get("_unlocked_at")
+    return bool(at) and time.time() - at < UNLOCK_SECONDS
+
+
+def cb_unlock() -> None:
+    ss = st.session_state
+    now = time.time()
+    wait = ss.get("_pin_block_until", 0) - now
+    if wait > 0:
+        flash(f"⏳ Terlalu banyak percobaan. Coba lagi dalam {int(wait) + 1} detik.")
+        return
+    pin = str(ss.get("_pin_in") or "").strip()
+    if hmac.compare_digest(pin.encode(), LOCK_PIN.encode()):
+        ss["_unlocked_at"] = now
+        ss["_pin_fail"] = 0
+        flash("🔓 Mode edit aktif.")
+        return
+    ss["_pin_fail"] = ss.get("_pin_fail", 0) + 1
+    if ss["_pin_fail"] >= 5:
+        ss["_pin_block_until"] = now + 60
+        ss["_pin_fail"] = 0
+        flash("⛔ PIN salah 5 kali. Tunggu 1 menit.")
+    else:
+        flash("❌ PIN salah.")
+
+
+def cb_lock() -> None:
+    st.session_state.pop("_unlocked_at", None)
+    flash("🔒 Terkunci. Sekarang hanya bisa melihat.")
+
+
 def commit(state: dict) -> None:
+    if not is_unlocked():  # pengaman terakhir; tombol edit sudah disembunyikan saat terkunci
+        raise EditLocked("🔒 Mode edit terkunci atau sesinya sudah berakhir. Buka kunci (PIN) di bagian atas halaman.")
     if store is None:
         raise RuntimeError(store_init_error)
     store.save(state)
@@ -1410,6 +1464,20 @@ md(f"""
     <span>{esc(core.fmt_last_update(state.get("lastUpdate")))} · {esc(live)}</span></div>
 </div>""")
 
+if LOCK_ON:
+    lk1, lk2 = st.columns([4, 1.6], vertical_alignment="center")
+    if is_unlocked():
+        left_min = max(1, int((UNLOCK_SECONDS - (time.time() - ss["_unlocked_at"])) // 60))
+        lk1.caption(f"🔓 **Mode edit aktif** · terkunci otomatis dalam ±{left_min} menit")
+        lk2.button("🔒 Kunci lagi", key="lock_btn", on_click=cb_lock)
+    else:
+        lk1.caption("🔒 **Mode lihat saja** · masukkan PIN untuk menambah atau mengubah data")
+        with lk2.popover("🔓 Buka kunci"):
+            with st.form("pin_form", clear_on_submit=True):
+                st.text_input("PIN", type="password", key="_pin_in")
+                st.form_submit_button("Buka", type="primary", on_click=cb_unlock)
+can_edit = is_unlocked()
+
 fp1, fp2, fp3, fp4 = st.columns([1.3, 1, 1, 1])
 preset = fp1.selectbox("Periode data", core.PERIOD_PRESETS, key="p_preset",
                        help="Berlaku untuk KPI, ringkasan, leaderboard, rekap, dan detail input. "
@@ -1517,18 +1585,18 @@ with tab_sum:
     hd1, hd_cat, hd_bt, hd2 = st.columns([7, 2.2, 3, 1], vertical_alignment="center")
     with hd1:
         section("Target & Realisasi Produk", f"Realisasi dari seluruh input pada periode terpilih · {target_note}")
-    if hd_cat.button("🗂️ Kategori", key="cat_btn", help="Kelompokkan kartu produk (mis. Kredit Consumer, DPK)"):
+    if can_edit and hd_cat.button("🗂️ Kategori", key="cat_btn", help="Kelompokkan kartu produk (mis. Kredit Consumer, DPK)"):
         open_categories_dialog(state)
-    if hd_bt.button("🗓️ Atur Target Bulanan", key="bulk_target_btn", help="Ubah target dan bobot semua produk sekaligus"):
+    if can_edit and hd_bt.button("🗓️ Atur Target Bulanan", key="bulk_target_btn", help="Ubah target dan bobot semua produk sekaligus"):
         ss["bt_month"] = view_month if view_month in m_opts else m_opts[0]
         ss.pop("bt_copy", None)
         ss["bt_ver"] = ss.get("bt_ver", 0) + 1
         bulk_target_dialog(m_opts)
-    if hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
+    if can_edit and hd2.button("＋", key="add_product_btn", type="primary", help="Tambah produk baru (nama, bobot, target)"):
         ss["show_add"] = not ss.get("show_add", False)
         if not ss["show_add"]:
             clear_part_rows("apn")
-    if ss.get("show_add"):
+    if ss.get("show_add") and can_edit:
         render_add_panel(state)
     totals = core.product_realization(records)
 
@@ -1586,6 +1654,8 @@ with tab_sum:
 
     def apply_card_drop(ev, keyset: set, comp_key: str) -> bool:
         """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
+        if not can_edit:  # terkunci: abaikan edit/hapus/geser kartu
+            return False
         dkey = f"_drop_n_{comp_key}"
         if not isinstance(ev, dict) or ev.get("n") == ss.get(dkey):
             return False
@@ -1610,6 +1680,9 @@ with tab_sum:
         return True
 
     def render_cards(keyset: set, comp_key: str) -> None:
+        if not can_edit:  # terkunci: kartu biasa tanpa tombol edit/hapus dan tanpa geser urutan
+            md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in state["productOrder"] if k in keyset)}</div>')
+            return
         apply_card_drop(ss.get(comp_key), keyset, comp_key)
         order = [k for k in state["productOrder"] if k in keyset]
         try:
@@ -1634,12 +1707,13 @@ with tab_sum:
         label = f"{dot} **{nm}** · {fmt_pct(avg)} · {sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai"
         with st.expander(label, expanded=True):
             render_cards(set(gkeys), f"cards_sortable_{cat['id'] or 'none'}")
-    h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
-    h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
-    if h2.button("↺ Reset urutan", key="reset_order"):
-        state["productOrder"] = list(core.CARD_KEYS)
-        commit(state)
-        st.rerun()
+    if can_edit:
+        h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
+        h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
+        if h2.button("↺ Reset urutan", key="reset_order"):
+            state["productOrder"] = list(core.CARD_KEYS)
+            commit(state)
+            st.rerun()
 
     if n_months > 1:  # periode lebih dari satu bulan (mis. Per tahun): tampilkan rincian tiap bulan
         section("Rincian per Bulan", "Capaian tiap produk dibandingkan dengan target bulan tersebut")
@@ -1672,45 +1746,49 @@ with tab_in:
     section("Input Daily Acquisition", "Karyawan boleh dikosongkan. Tanggal dan karyawan dipertahankan setelah simpan agar input berikutnya cepat")
     left, right = st.columns([1.8, 1])
     with left:
-        c1, c2, c3 = st.columns([1, 1.6, 1])
-        c1.date_input("Tanggal", key="f_date", format="DD/MM/YYYY")
-        c2.selectbox("Karyawan (opsional)", options=list(emp_by_id), key="f_emp", index=None,
-                     placeholder="Pilih karyawan (boleh dikosongkan)",
-                     format_func=lambda i: f"{emp_by_id[i]['name']} · {emp_by_id[i]['group']}",
-                     on_change=cb_employee_changed)
-        c3.selectbox("Group Target", options=GROUPS, key="f_group",
-                     format_func=lambda g: f"{g} · Target {TARGETS[g]}")
-        try:
-            pbox = st.container(key="prod_inputs")
-        except TypeError:  # Streamlit lama tanpa key pada container: tampil satu kolom
-            pbox = st.container()
-        f_month = core.month_of(ss.get("f_date"))
-        for i, key in enumerate(core.INPUT_KEYS):
-            label = input_label(key, f_month, core.weight_for(key, f_month))
-            if core.is_percent(key):  # input + keterangan nilai terakhir dalam satu sel agar grid tidak bergeser
-                cell = pbox.container()
-                product_input(cell, key, label, key=f"f_{key}")
-                last = core.last_recorded(all_records, key)
-                cell.caption(f"Terakhir tercatat: {fmt_pct(last[0])} pada {short_date(last[1])}" if last
-                             else "Belum ada nilai tercatat")
-            else:
-                product_input(pbox, key, label, key=f"f_{key}")
-        st.text_input("Remark / Status", key="f_remarks",
-                      placeholder="Contoh: pending dokumen / follow-up ulang")
-        draft = {k_: qty(k_, ss.get(f"f_{k_}")) for k_ in PRODUCT_KEYS}
-        draft["date"] = ss["f_date"].isoformat() if ss.get("f_date") else ""
-        p_draft = core.point_of(draft)
-        md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
-           f'{fmt_pct(core.achievement_rate(p_draft, ss.get("f_group", "")))} dari target group</div>')
-        st.button("💾 Simpan Input", type="primary", on_click=cb_save_record)
-        if ss.get("_confirm_noemp"):
-            md('''<div class="note" style="border-color:var(--orange)"><b>Karyawan belum dipilih.</b>
-            Input ini akan tersimpan <b>tanpa karyawan</b>: dihitung di realisasi produk, tetapi tidak masuk
-            leaderboard maupun capaian karyawan. Lanjutkan?</div>''')
-            q1, q2, _ = st.columns([1.6, 1, 2.4])
-            q1.button("✅ Ya, simpan tanpa karyawan", type="primary", key="noemp_ok",
-                      on_click=cb_save_record, kwargs={"force_no_emp": True})
-            q2.button("Batal", key="noemp_cancel", on_click=cb_cancel_noemp)
+        if not can_edit:
+            st.info("🔒 Input data terkunci. Tekan **🔓 Buka kunci** di bagian atas halaman dan masukkan PIN "
+                    "untuk menambah input.")
+        else:
+            c1, c2, c3 = st.columns([1, 1.6, 1])
+            c1.date_input("Tanggal", key="f_date", format="DD/MM/YYYY")
+            c2.selectbox("Karyawan (opsional)", options=list(emp_by_id), key="f_emp", index=None,
+                         placeholder="Pilih karyawan (boleh dikosongkan)",
+                         format_func=lambda i: f"{emp_by_id[i]['name']} · {emp_by_id[i]['group']}",
+                         on_change=cb_employee_changed)
+            c3.selectbox("Group Target", options=GROUPS, key="f_group",
+                         format_func=lambda g: f"{g} · Target {TARGETS[g]}")
+            try:
+                pbox = st.container(key="prod_inputs")
+            except TypeError:  # Streamlit lama tanpa key pada container: tampil satu kolom
+                pbox = st.container()
+            f_month = core.month_of(ss.get("f_date"))
+            for i, key in enumerate(core.INPUT_KEYS):
+                label = input_label(key, f_month, core.weight_for(key, f_month))
+                if core.is_percent(key):  # input + keterangan nilai terakhir dalam satu sel agar grid tidak bergeser
+                    cell = pbox.container()
+                    product_input(cell, key, label, key=f"f_{key}")
+                    last = core.last_recorded(all_records, key)
+                    cell.caption(f"Terakhir tercatat: {fmt_pct(last[0])} pada {short_date(last[1])}" if last
+                                 else "Belum ada nilai tercatat")
+                else:
+                    product_input(pbox, key, label, key=f"f_{key}")
+            st.text_input("Remark / Status", key="f_remarks",
+                          placeholder="Contoh: pending dokumen / follow-up ulang")
+            draft = {k_: qty(k_, ss.get(f"f_{k_}")) for k_ in PRODUCT_KEYS}
+            draft["date"] = ss["f_date"].isoformat() if ss.get("f_date") else ""
+            p_draft = core.point_of(draft)
+            md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
+               f'{fmt_pct(core.achievement_rate(p_draft, ss.get("f_group", "")))} dari target group</div>')
+            st.button("💾 Simpan Input", type="primary", on_click=cb_save_record)
+            if ss.get("_confirm_noemp"):
+                md('''<div class="note" style="border-color:var(--orange)"><b>Karyawan belum dipilih.</b>
+                Input ini akan tersimpan <b>tanpa karyawan</b>: dihitung di realisasi produk, tetapi tidak masuk
+                leaderboard maupun capaian karyawan. Lanjutkan?</div>''')
+                q1, q2, _ = st.columns([1.6, 1, 2.4])
+                q1.button("✅ Ya, simpan tanpa karyawan", type="primary", key="noemp_ok",
+                          on_click=cb_save_record, kwargs={"force_no_emp": True})
+                q2.button("Batal", key="noemp_cancel", on_click=cb_cancel_noemp)
     with right:
         cur = emp_by_id.get(ss.get("f_emp"))
         prog = core.employee_progress(employees, records, cur["name"], n_months) if cur else None
@@ -1781,24 +1859,25 @@ with tab_lb:
 # Tab Karyawan
 # ----------------------------------------------------------------------------
 with tab_emp:
-    section("Tambah Karyawan")
-    with st.form("add_emp", clear_on_submit=True):
-        a1, a2, a3 = st.columns([2, 1.2, 1])
-        new_name = a1.text_input("Nama Karyawan", placeholder="Contoh: Andi Pratama")
-        new_group = a2.selectbox("Default Group", GROUPS, format_func=lambda g: f"{g} · Target {TARGETS[g]}")
-        a3.markdown(spacer(), unsafe_allow_html=True)
-        submitted = a3.form_submit_button("➕ Tambah", type="primary")
-    if submitted:
-        name = " ".join((new_name or "").split())
-        if not name:
-            st.warning("Nama karyawan wajib diisi.")
-        elif any(e["name"].casefold() == name.casefold() for e in employees):
-            st.warning(f"Karyawan “{name}” sudah ada.")
-        else:
-            state["employees"].append({"id": core.uid(), "name": name, "group": new_group})
-            commit(state)
-            flash(f"✅ Karyawan {name} ditambahkan.")
-            st.rerun()
+    if can_edit:
+        section("Tambah Karyawan")
+        with st.form("add_emp", clear_on_submit=True):
+            a1, a2, a3 = st.columns([2, 1.2, 1])
+            new_name = a1.text_input("Nama Karyawan", placeholder="Contoh: Andi Pratama")
+            new_group = a2.selectbox("Default Group", GROUPS, format_func=lambda g: f"{g} · Target {TARGETS[g]}")
+            a3.markdown(spacer(), unsafe_allow_html=True)
+            submitted = a3.form_submit_button("➕ Tambah", type="primary")
+        if submitted:
+            name = " ".join((new_name or "").split())
+            if not name:
+                st.warning("Nama karyawan wajib diisi.")
+            elif any(e["name"].casefold() == name.casefold() for e in employees):
+                st.warning(f"Karyawan “{name}” sudah ada.")
+            else:
+                state["employees"].append({"id": core.uid(), "name": name, "group": new_group})
+                commit(state)
+                flash(f"✅ Karyawan {name} ditambahkan.")
+                st.rerun()
 
     section("Rekap Karyawan & Target", f"Periode: {period_label}")
     rows = []
@@ -1820,7 +1899,7 @@ with tab_emp:
         d2.markdown(spacer(), unsafe_allow_html=True)
         d2.button("🔎 Lihat Input", on_click=cb_focus_employee)
         d3.markdown(spacer(), unsafe_allow_html=True)
-        if d3.button("🗑️ Hapus"):
+        if can_edit and d3.button("🗑️ Hapus"):
             delete_employee_dialog(ss.get("e_pick"))
 
 # ----------------------------------------------------------------------------
@@ -1840,8 +1919,8 @@ with tab_det:
     if not recs:
         md('<div class="empty">Belum ada detail input untuk filter ini.</div>')
     else:
-        md(f'<div class="small" style="margin:6px 0 10px">{len(recs)} input · klik satu baris untuk '
-           f'mengedit atau menghapus</div>')
+        md(f'<div class="small" style="margin:6px 0 10px">{len(recs)} input'
+           + (' · klik satu baris untuk mengedit atau menghapus' if can_edit else '') + '</div>')
         import pandas as pd
 
         df = pd.DataFrame([{
@@ -1867,15 +1946,62 @@ with tab_det:
             md(f'<div class="panel" style="padding:12px 16px;margin:8px 0 16px">Dipilih: <b>{esc(emp_label(sel["employeeName"]))}</b> · '
                f'{esc(sel["date"])} · {fmt_num(core.point_of(sel))} poin</div>')
             b1, b2, _ = st.columns([1, 1, 4])
-            if b1.button("✏️ Edit", type="primary"):
+            if can_edit and b1.button("✏️ Edit", type="primary"):
                 edit_dialog(sel["id"])
-            if b2.button("🗑️ Hapus", key="del_rec_btn"):
+            if can_edit and b2.button("🗑️ Hapus", key="del_rec_btn"):
                 delete_record_dialog(sel["id"])
 
 # ----------------------------------------------------------------------------
 # Tab Export & Backup
 # ----------------------------------------------------------------------------
+def call_stretch(fn, *args, **kw):
+    """Panggil elemen Streamlit selebar kolom: pakai width="stretch" (baru), bila ditolak pakai use_container_width (lama)."""
+    try:
+        return fn(*args, width="stretch", **kw)
+    except Exception:  # noqa: BLE001 - Streamlit lama tidak mengenal width="stretch"
+        return fn(*args, use_container_width=True, **kw)
+
+
 with tab_exp:
+    section("Bagikan Ringkasan", f"Gambar dan teks WhatsApp · periode: {period_label} (ikut filter Periode data di atas)")
+    snap = share.build_snapshot(state, employees, records, core.product_realization(records), targets, view_month,
+                                n_months, period_label, APP_NAME, APP_TAGLINE)
+    share_text = share.build_text(snap)
+    sh1, sh2 = st.columns(2)
+    with sh1:
+        st.markdown("**🖼️ Gambar dashboard**")
+        sig = f"{period_label}|{state.get('lastUpdate')}"
+        if st.button("🖼️ Buat / perbarui gambar", type="primary", key="share_png_btn"):
+            try:
+                ss["_share_png"] = (share.build_png(snap, os.path.join(ASSETS, "logo.png")), sig)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Gambar gagal dibuat: {type(exc).__name__}: {exc}")
+        shared = ss.get("_share_png")
+        if shared:
+            if shared[1] != sig:
+                st.warning("Data atau periode sudah berubah sejak gambar ini dibuat. Tekan tombol di atas untuk memperbarui.")
+            call_stretch(st.image, shared[0])
+            d1, d2 = st.columns(2)
+            call_stretch(d1.download_button, "⬇️ Simpan PNG", data=shared[0], mime="image/png", key="dl_png",
+                         file_name=f"{FILE_PREFIX}-ringkasan-{today.isoformat()}.png")
+            call_stretch(d2.download_button, "⬇️ Simpan JPG", data=share.png_to_jpg(shared[0]), mime="image/jpeg", key="dl_jpg",
+                         file_name=f"{FILE_PREFIX}-ringkasan-{today.isoformat()}.jpg")
+            st.caption("Di HP: tekan tombol Simpan, lalu kirim gambarnya dari galeri. JPG lebih kecil untuk dikirim lewat chat.")
+        else:
+            st.caption("Tekan tombol di atas untuk membuat gambar. Isinya sama dengan dashboard: KPI, capaian group, "
+                       "kartu produk per kategori, dan Top 5 karyawan.")
+    with sh2:
+        st.markdown("**💬 Teks untuk WhatsApp**")
+        try:
+            st.code(share_text, language=None, wrap_lines=True)
+        except TypeError:  # Streamlit lama tanpa wrap_lines
+            st.code(share_text, language=None)
+        wa = share.whatsapp_link(share_text)
+        if wa:
+            call_stretch(st.link_button, "💬 Kirim lewat WhatsApp", wa)
+        st.caption("Tekan ikon salin di pojok kanan atas kotak, lalu tempel di WhatsApp. Atau pakai tombol di atas untuk "
+                   "langsung membuka WhatsApp dengan teks terisi.")
+
     section("Export Laporan")
     x1, x2, x3 = st.columns([1, 1, 1.2])
     ex_start = x1.date_input("Period Start", value=today.replace(day=1), key="x_start", format="DD/MM/YYYY")
@@ -1913,8 +2039,11 @@ with tab_exp:
                        data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
-    st.file_uploader("Impor JSON", type=["json"], key="import_file")
-    st.button("Impor & Timpa Data", on_click=cb_import)
+    if can_edit:
+        st.file_uploader("Impor JSON", type=["json"], key="import_file")
+        st.button("Impor & Timpa Data", on_click=cb_import)
+    else:
+        st.info("🔒 Impor data terkunci. Buka kunci (PIN) di bagian atas halaman untuk mengimpor.")
 
 
 
