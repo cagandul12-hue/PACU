@@ -328,12 +328,10 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:8px 0 2px;letter-spacing:-.6px}
 .ptc .main span{font-size:16px;color:var(--gray);font-weight:700}
 .ptc .hint{color:var(--gray);font-size:12px;margin-bottom:14px}
-/* susunan kartu: kartu dengan N bagian menempati N baris; kartu tanpa bagian mengisi satu baris.
-   Hasilnya kartu 2 bagian setinggi 2 kartu biasa yang ditumpuk, dan celah di antara kartu = jarak grid biasa. */
-.cards3,*:has(> .ptc),*:has(> * > .ptc),*:has(> * > * > .ptc){align-items:stretch!important;grid-auto-flow:row dense!important}
-.cards3{gap:14px}
-*:has(> .ptc):not(:has(> .ptc ~ .ptc)):not(.cards3),*:has(> * > .ptc):not(:has(> * ~ * > .ptc)):not(:has(> * > .ptc ~ .ptc)){height:100%}
-.ptc{height:100%!important;box-sizing:border-box;align-self:stretch!important}
+/* susunan kartu: kartu tanpa bagian TIDAK ikut memanjang mengikuti kartu bertingkat di sebelahnya.
+   Kartu dengan N bagian menempati N baris, dan celah di bawah kartu pendek otomatis diisi kartu berikutnya. */
+.cards3,*:has(> .ptc),*:has(> * > .ptc),*:has(> * > * > .ptc){align-items:start!important;grid-auto-flow:row dense!important}
+.ptc{height:auto!important;align-self:start!important}
 .ptc.span-2,*:has(.ptc.span-2):not(:has(.ptc:not(.span-2))){grid-row:span 2}
 .ptc.span-3,*:has(.ptc.span-3):not(:has(.ptc:not(.span-3))){grid-row:span 3}
 .ptc.span-4,*:has(.ptc.span-4):not(:has(.ptc:not(.span-4))){grid-row:span 4}
@@ -366,20 +364,6 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="stColumn"]:nth-child(2),
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]:nth-child(2){flex:1 1 auto!important}
 .ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
-/* kartu dengan beberapa bagian: tiap bagian dibuat ringkas (angka & status sebaris) supaya kartu tidak terlalu panjang */
-.ptc:not(.span-1) .sub{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;align-items:center;
-grid-template-areas:"name name" "main meta" "hint hint" "bar bar"}
-.ptc:not(.span-1) .sub-name{grid-area:name;margin-top:8px}
-.ptc:not(.span-1) .sub .main{grid-area:main;font-size:25px;margin:2px 0 0;white-space:nowrap}
-.ptc:not(.span-1) .sub .main span{font-size:14px}
-.ptc:not(.span-1) .sub .meta{grid-area:meta;justify-content:flex-end;gap:6px;margin:4px 0 0}
-.ptc:not(.span-1) .sub .meta>*{font-size:11.5px;padding:3px 9px}
-.ptc:not(.span-1) .sub .meta .chip{margin-left:0!important}
-.ptc:not(.span-1) .sub .hint{grid-area:hint;margin:2px 0 8px;font-size:11.5px}
-.ptc:not(.span-1) .sub>.bar{grid-area:bar;height:8px}
-.ptc:not(.span-1) .sub+.sub{margin-top:10px;padding-top:8px}
-.ptc:not(.span-1) .sub+.sub .sub-name{margin-top:0}
-.ptc:not(.span-1) .legacy{margin-top:10px;padding:6px 10px;font-size:11px}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
