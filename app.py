@@ -286,6 +286,12 @@ box-shadow:0 8px 18px rgba(10,47,115,.30);transition:transform .15s,box-shadow .
 .st-key-add_product_btn button:hover{transform:translateY(-2px);box-shadow:0 12px 24px rgba(10,47,115,.38)}
 .st-key-add_product_btn button p{font-size:30px;line-height:1;margin:0;font-weight:500}
 .st-key-reset_order button{white-space:nowrap;padding:.3rem .8rem;font-size:12.5px;min-height:0}
+/* Kontrol atas (gelap + kunci): ringkas, sejajar di kanan baris filter */
+[data-testid="stColumn"] [data-testid="stHorizontalBlock"]:has(.st-key-dark){flex-wrap:nowrap!important;gap:.6rem!important;justify-content:flex-end;align-items:center}
+[data-testid="stColumn"] [data-testid="stHorizontalBlock"]:has(.st-key-dark)>[data-testid="stColumn"]{min-width:0!important;width:auto!important;flex:0 0 auto!important}
+.st-key-lock_btn button,[data-testid="stPopover"] button{white-space:nowrap;border-radius:12px;font-weight:700;padding:.35rem .95rem;min-height:2.4rem}
+.st-key-lock_btn button{border-color:var(--green);color:var(--green)}
+.st-key-dark [data-testid="stWidgetLabel"] p,.st-key-dark label p{white-space:nowrap}
 .panel{background:var(--card);border:1px solid var(--bd);border-radius:20px;box-shadow:0 10px 26px rgba(15,23,42,.06);padding:18px;margin-bottom:18px}
 .note{color:var(--gray);font-size:13px;line-height:1.55;background:var(--notebg);border:1px solid var(--notebd);
 border-radius:14px;padding:12px 15px;margin:6px 0 18px}
@@ -456,6 +462,7 @@ color:var(--head)!important;border:1px solid var(--bd)!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-p_preset){flex-wrap:wrap!important;gap:.5rem!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]{flex:1 1 calc(50% - .5rem)!important;min-width:calc(50% - .5rem)!important;width:auto!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]:first-child{flex-basis:100%!important;min-width:100%!important}
+ [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]:last-child{flex-basis:100%!important;min-width:100%!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-p_preset)>[data-testid="stColumn"]:has(>[data-testid="stVerticalBlock"]:empty){display:none!important}
  [data-testid="stHorizontalBlock"]:has(.st-key-p_preset) div[style*="height:26px"]{display:none}
  /* KPI: satu baris yang bisa digeser */
@@ -1484,21 +1491,9 @@ md(f"""
     <span>{esc(core.fmt_last_update(state.get("lastUpdate")))} · {esc(live)}</span></div>
 </div>""")
 
-if LOCK_ON:
-    lk1, lk2 = st.columns([4, 1.6], vertical_alignment="center")
-    if is_unlocked():
-        left_min = max(1, int((UNLOCK_SECONDS - (time.time() - ss["_unlocked_at"])) // 60))
-        lk1.caption(f"🔓 **Mode edit aktif** · terkunci otomatis dalam ±{left_min} menit")
-        lk2.button("🔒 Kunci lagi", key="lock_btn", on_click=cb_lock)
-    else:
-        lk1.caption("🔒 **Mode lihat saja** · masukkan PIN untuk menambah atau mengubah data")
-        with lk2.popover("🔓 Buka kunci"):
-            with st.form("pin_form", clear_on_submit=True):
-                st.text_input("PIN", type="password", key="_pin_in")
-                st.form_submit_button("Buka", type="primary", on_click=cb_unlock)
 can_edit = is_unlocked()
 
-fp1, fp2, fp3, fp4 = st.columns([1.3, 1, 1, 1])
+fp1, fp2, fp3, fp4 = st.columns([1.3, 1, 1, 1.3], vertical_alignment="bottom")
 preset = fp1.selectbox("Periode data", core.PERIOD_PRESETS, key="p_preset",
                        help="Berlaku untuk KPI, ringkasan, leaderboard, rekap, dan detail input. "
                             "Target dan bobot mengikuti bulan yang dipilih.")
@@ -1520,8 +1515,29 @@ elif preset == "Per tahun":
     y_opts = sorted({today.year, today.year + 1, *[int(m[:4]) for m in data_months]}, reverse=True)
     sel_year = fp2.selectbox("Tahun", y_opts, index=y_opts.index(today.year), key="p_year")
     c_start, c_end = date(sel_year, 1, 1), date(sel_year, 12, 31)
-fp4.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
-fp4.toggle("🌙 Mode gelap", key="dark", on_change=cb_theme)
+with fp4:
+    if LOCK_ON:
+        c_dark, c_lock = st.columns([1, 1.5], vertical_alignment="center")
+    else:
+        c_dark, c_lock = st.container(), None
+    c_dark.toggle("🌙 Gelap", key="dark", on_change=cb_theme, help="Mode gelap")
+    if c_lock is not None:
+        with c_lock:
+            if can_edit:
+                left_min = max(1, int((UNLOCK_SECONDS - (time.time() - ss["_unlocked_at"])) // 60))
+                st.button("🔓 Mode edit", key="lock_btn", on_click=cb_lock,
+                          help=f"Mode edit aktif, terkunci otomatis dalam ±{left_min} menit. Klik untuk mengunci sekarang.")
+            else:
+                try:
+                    pop = st.popover("🔒 Terkunci", help="Mode lihat saja. Klik untuk memasukkan PIN dan mengedit.")
+                except TypeError:  # Streamlit lama tanpa help pada popover
+                    pop = st.popover("🔒 Terkunci")
+                with pop:
+                    st.caption("Masukkan PIN untuk menambah atau mengubah data.")
+                    with st.form("pin_form", clear_on_submit=True, border=False):
+                        st.text_input("PIN", type="password", key="_pin_in", label_visibility="collapsed",
+                                      placeholder="PIN")
+                        st.form_submit_button("Buka kunci", type="primary", on_click=cb_unlock)
 p_start, p_end = core.period_range(preset, today, (c_start, c_end))
 if p_start and p_end and p_start > p_end:
     st.warning("Tanggal 'Dari' tidak boleh melewati 'Sampai'. Filter periode diabaikan.")
