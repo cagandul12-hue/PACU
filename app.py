@@ -328,6 +328,13 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:8px 0 2px;letter-spacing:-.6px}
 .ptc .main span{font-size:16px;color:var(--gray);font-weight:700}
 .ptc .hint{color:var(--gray);font-size:12px;margin-bottom:14px}
+/* susunan kartu: kartu tanpa bagian TIDAK ikut memanjang mengikuti kartu bertingkat di sebelahnya.
+   Kartu dengan N bagian menempati N baris, dan celah di bawah kartu pendek otomatis diisi kartu berikutnya. */
+.cards3,*:has(> .ptc),*:has(> * > .ptc),*:has(> * > * > .ptc){align-items:start!important;grid-auto-flow:row dense!important}
+.ptc{height:auto!important;align-self:start!important}
+.ptc.span-2,*:has(.ptc.span-2):not(:has(.ptc:not(.span-2))){grid-row:span 2}
+.ptc.span-3,*:has(.ptc.span-3):not(:has(.ptc:not(.span-3))){grid-row:span 3}
+.ptc.span-4,*:has(.ptc.span-4):not(:has(.ptc:not(.span-4))){grid-row:span 4}
 .ptc .sub+.sub{margin-top:16px;padding-top:16px;border-top:1px dashed var(--bd)}
 .ptc .sub-name{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--gray);font-size:11.5px;font-weight:900;letter-spacing:1px}
 .ptc .sub-name:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--blue)}
@@ -1681,7 +1688,7 @@ with tab_sum:
                 total_line += (f'<div class="plow {core.status_class(low[1])}">Terendah: '
                                f'<b>{esc(core.name_at(low[0], view_month))} {fmt_pct(low[1])}</b></div>')
         return f"""
-        <div class="ptc {core.status_class(rate)}">
+        <div class="ptc {core.status_class(rate)} span-{min(4, len(pkeys)) if pkeys else 1}">
           <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
           {total_line}
           {body}
