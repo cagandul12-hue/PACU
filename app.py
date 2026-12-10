@@ -565,6 +565,28 @@ TOOLS_HTML = ('<div class="tools"><button type="button" class="tool-btn" data-ac
               f'data-act="delete" title="Hapus produk" aria-label="Hapus produk">{ICON_TRASH}</button></div>')
 
 
+def fmt_thousands(n) -> str:
+    """1000000 -> '1.000.000' (titik ribuan gaya Indonesia)."""
+    return f"{int(core.num(n)):,}".replace(",", ".")
+
+
+def cb_fmt_amount(key: str, min_value: int) -> None:
+    """Rapikan isi kolom angka begitu selesai diketik: '1000000' jadi '1.000.000'."""
+    ss = st.session_state
+    v = int(core.parse_amount(ss.get(key)))
+    ss[key] = "" if (v <= 0 and min_value <= 0) else fmt_thousands(max(v, min_value))
+
+
+def amount_input(col, label: str, value, key: str, min_value: int = 1, **kw) -> int:
+    """Kolom angka bertitik ribuan (mis. 1.000.000). Titik dipasang otomatis; ketikan tanpa titik pun diterima.
+    Mengembalikan bilangan bulat (minimal min_value)."""
+    ss = st.session_state
+    if key not in ss:
+        ss[key] = fmt_thousands(value) if (core.num(value) > 0 or min_value > 0) else ""
+    col.text_input(label, key=key, on_change=cb_fmt_amount, args=(key, min_value), **kw)
+    return max(int(core.parse_amount(ss.get(key))), min_value)
+
+
 def product_input(col, product_key: str, label: str, **kw):
     """number_input yang menyesuaikan satuan: Rupiah memakai langkah besar."""
     if core.is_percent(product_key):  # persen: boleh desimal (mis. 72,5)
@@ -848,9 +870,7 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
                 unit = c1.selectbox("Satuan", core.UNIT_KEYS, index=core.UNIT_KEYS.index(d["unit"]),
                                     format_func=core.UNIT_LABELS.get, key=f"{prefix}_u_{sx}")
                 t_val = d["target"] if unit == d["unit"] else init_target(d, unit)
-                d["target"] = int(c2.number_input("Target cabang", min_value=1,
-                                                  step=1_000_000 if unit == "rupiah" else 1,
-                                                  value=t_val, key=f"{prefix}_t_{sx}|{unit}"))
+                d["target"] = amount_input(c2, "Target cabang", t_val, f"{prefix}_t_{sx}|{unit}")
                 d["unit"] = unit
                 d["weight"] = c3.number_input("Bobot", min_value=0.0, step=0.5, format="%g",
                                               value=float(d["weight"]), key=f"{prefix}_w_{sx}")
@@ -964,9 +984,8 @@ def edit_product_dialog(key: str, month: str) -> None:
         c1, c2 = st.columns(2)
         weight = c1.number_input("Bobot poin", min_value=0.0, step=0.5, format="%g",
                                  value=float(core.weight_for(key, month)), key=f"ep_w_{key}_{month}")
-        target = c2.number_input("Target cabang" + core.unit_suffix(key), min_value=1,
-                                 step=1_000_000 if core.is_rupiah(key) else 1,
-                                 value=default_target(unit0, tg_m.get(key)), key=f"ep_t_{key}_{month}")
+        target = amount_input(c2, "Target cabang" + core.unit_suffix(key), default_target(unit0, tg_m.get(key)),
+                              f"ep_t_{key}_{month}")
         st.caption(f"Satuan: {core.UNIT_LABELS[unit0]} (satuan kartu tidak dapat diubah; bagian boleh punya satuan sendiri). "
                    "Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin); mengubah bobot menghitung "
                    "ulang poin seluruh data lama.")
@@ -1191,7 +1210,7 @@ def bulk_target_dialog(month_opts: list) -> None:
         df, hide_index=True, key=f"bt_ed_{month}_{ss.get('bt_ver', 0)}", disabled=["Nama"],
         column_config={
             "Nama": st.column_config.TextColumn("Nama"),
-            "Target": st.column_config.NumberColumn("Target", min_value=1, step=1, format="%d", required=True),
+            "Target": st.column_config.NumberColumn("Target", min_value=1, step=1, format="localized", required=True),
             "Bobot": st.column_config.NumberColumn("Bobot", min_value=0.0, step=0.5, format="%g", required=True),
         }, **_editor_width_kw())
     st.caption("Target = target cabang untuk satu bulan. Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin). "
@@ -1250,7 +1269,8 @@ def render_add_panel(state: dict) -> None:
             cname = {"": "Tanpa kategori", **{ct["id"]: ct["name"] for ct in state["categories"]}}
             p_cat = st.selectbox("Kategori (opsional)", ids, format_func=cname.get, key="ap_cat")
         b1, b2 = st.columns(2)
-        p_target = b1.text_input("Target cabang", placeholder="Contoh: 500.000.000", key="ap_target")
+        amount_input(b1, "Target cabang", 0, "ap_target", min_value=0, placeholder="Contoh: 500.000.000")
+        p_target = st.session_state.get("ap_target", "")
         p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key="ap_weight")
         st.markdown("**Bagian produk (opsional)**")
         st.caption("Pecah kartu menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan satuan, target dan bobot "
