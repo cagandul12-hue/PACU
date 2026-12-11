@@ -173,12 +173,13 @@ def product_label(key: str, month: str | None = None) -> str:
 
 
 def fmt_value(key: str, n, short: bool = True) -> str:
-    """Format angka sesuai satuan produk: jumlah biasa atau Rupiah (ringkas/lengkap)."""
+    """Format angka sesuai satuan produk, selalu dijabarkan lengkap (tanpa singkatan M/jt).
+    Desimal tampil bila ada (maks 3 angka), mis. 1,5% / 1.000.000,2. `short` dipertahankan demi kompatibilitas."""
     if is_rupiah(key):
-        return fmt_rp_short(n) if short else fmt_rp(n)
+        return fmt_rp(n)
     if is_percent(key):
-        return fmt_pct(n)
-    return fmt_num(n)
+        return fmt_num(n, 3) + "%"
+    return fmt_num(n, 3)
 
 
 TARGETS = {"R01": 6, "R02": 10, "R03": 15, "R04": 20}
@@ -262,14 +263,14 @@ def achievement_rate(point: float, group: str, months: int = 1) -> float:
     return (point / target) * 100 if target else 0.0
 
 
-def fmt_num(n: Any) -> str:
-    """Format angka gaya id-ID: 1.234,5 (maks 1 desimal)."""
-    n = round(num(n), 1)
-    s = f"{n:,.1f}"  # 1,234.5
+def fmt_num(n: Any, dec: int = 1) -> str:
+    """Format angka gaya id-ID: 1.234,5 (maks `dec` desimal, nol di belakang koma dibuang)."""
+    n = round(num(n), dec)
+    s = f"{n:,.{dec}f}"  # 1,234.500
     s = s.replace(",", "_").replace(".", ",").replace("_", ".")
-    if s.endswith(",0"):
-        s = s[:-2]
-    return s
+    if "," in s:
+        s = s.rstrip("0").rstrip(",")
+    return "0" if s in ("-0", "") else s
 
 
 def fmt_pct(n: Any) -> str:
@@ -277,8 +278,8 @@ def fmt_pct(n: Any) -> str:
 
 
 def fmt_rp(n: Any) -> str:
-    """Rupiah lengkap gaya id-ID: Rp 1.250.000.000"""
-    return "Rp " + f"{int(round(num(n))):,}".replace(",", ".")
+    """Rupiah lengkap gaya id-ID: Rp 1.250.000.000 (desimal tampil bila ada, mis. Rp 1.000.000,2)."""
+    return "Rp " + fmt_num(n, 3)
 
 
 def _short(v: float) -> str:
@@ -311,7 +312,7 @@ def parse_amount(text: Any) -> float | int:
             v = float(t)
         except ValueError:
             return 0
-    return int(v) if v % 1 == 0 else round(v, 2)
+    return int(v) if v % 1 == 0 else round(v, 3)
 
 
 def status_class(rate: float) -> str:
@@ -780,7 +781,7 @@ def normalize_state(data: dict | None) -> dict:
                     continue
                 if f != f or f < 0 or (positive and f <= 0):
                     continue
-                row[k] = int(f) if f % 1 == 0 else round(f, 2)
+                row[k] = int(f) if f % 1 == 0 else round(f, 3)
             if row:
                 out[mth] = row
         return out

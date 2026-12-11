@@ -584,25 +584,32 @@ TOOLS_HTML = ('<div class="tools"><button type="button" class="tool-btn" data-ac
 
 
 def fmt_thousands(n) -> str:
-    """1000000 -> '1.000.000' (titik ribuan gaya Indonesia)."""
-    return f"{int(core.num(n)):,}".replace(",", ".")
+    """1000000 -> '1.000.000', 1000000.2 -> '1.000.000,2' (titik ribuan, koma desimal gaya Indonesia)."""
+    return core.fmt_num(n, 3)
 
 
-def cb_fmt_amount(key: str, min_value: int) -> None:
-    """Rapikan isi kolom angka begitu selesai diketik: '1000000' jadi '1.000.000'."""
+def _amount_value(raw, min_value):
+    """Angka dari ketikan; kosong/0 -> min_value. Desimal (mis. 1,5) dipertahankan."""
+    v = core.parse_amount(raw)
+    return v if v > 0 else min_value
+
+
+def cb_fmt_amount(key: str, min_value) -> None:
+    """Rapikan isi kolom angka begitu selesai diketik: '1000000' jadi '1.000.000', '1,50' jadi '1,5'."""
     ss = st.session_state
-    v = int(core.parse_amount(ss.get(key)))
-    ss[key] = "" if (v <= 0 and min_value <= 0) else fmt_thousands(max(v, min_value))
+    v = _amount_value(ss.get(key), min_value)
+    ss[key] = fmt_thousands(v) if v > 0 else ""
 
 
-def amount_input(col, label: str, value, key: str, min_value: int = 1, **kw) -> int:
-    """Kolom angka bertitik ribuan (mis. 1.000.000). Titik dipasang otomatis; ketikan tanpa titik pun diterima.
-    Mengembalikan bilangan bulat (minimal min_value)."""
+def amount_input(col, label: str, value, key: str, min_value=1, **kw):
+    """Kolom angka bertitik ribuan (mis. 1.000.000 atau 1.000.000,2). Titik dipasang otomatis; ketikan tanpa titik
+    pun diterima. Koma = desimal (maks 3 angka), mis. 1,5. Kosong/0 -> min_value."""
     ss = st.session_state
     if key not in ss:
         ss[key] = fmt_thousands(value) if (core.num(value) > 0 or min_value > 0) else ""
+    kw.setdefault("help", "Pakai koma untuk desimal, mis. 1,5 atau 1.000.000,25")
     col.text_input(label, key=key, on_change=cb_fmt_amount, args=(key, min_value), **kw)
-    return max(int(core.parse_amount(ss.get(key))), min_value)
+    return _amount_value(ss.get(key), min_value)
 
 
 def product_input(col, product_key: str, label: str, **kw):
@@ -722,7 +729,7 @@ def set_history(state: dict, name: str, month: str, key: str, value, inherited) 
                 hist.pop(month)
         return
     v = float(value)
-    hist.setdefault(month, {})[key] = int(v) if v % 1 == 0 else round(v, 2)
+    hist.setdefault(month, {})[key] = int(v) if v % 1 == 0 else round(v, 3)
 
 
 def set_name_history(state: dict, month: str, key: str, name: str, inherited: str) -> None:
@@ -784,11 +791,17 @@ def cb_part_remove(prefix: str, tok: str) -> None:
         del ss[k]
 
 
-def default_target(unit: str, base) -> int:
+def _clean_target(v):
+    """Target > 0 apa adanya (desimal boleh); kosong/0 -> 1."""
+    v = round(core.num(v), 3)
+    return (int(v) if v % 1 == 0 else v) if v > 0 else 1
+
+
+def default_target(unit: str, base):
     """Target awal yang masuk akal setelah satuan dipilih (persen -> 100)."""
     if unit == "persen":
         return 100
-    return max(1, int(core.num(base)))
+    return _clean_target(base)
 
 
 PART_UNIT_SHORT = {"jumlah": "Jumlah", "rupiah": "Rupiah", "persen": "Persen"}
@@ -802,8 +815,9 @@ def _md_plain(s: str) -> str:
 def part_summary(d: dict) -> str:
     """Ringkas satu bagian, mis. 'Ureg · Jumlah · 74 · bobot 1'."""
     unit = d["unit"]
-    tgt = int(d["target"])
-    tgt_txt = core.fmt_rp_short(tgt) if unit == "rupiah" else (core.fmt_pct(tgt) if unit == "persen" else core.fmt_num(tgt))
+    tgt = d["target"]
+    tgt_txt = (core.fmt_rp(tgt) if unit == "rupiah"
+               else core.fmt_num(tgt, 3) + ("%" if unit == "persen" else ""))
     name = d["name"].strip()
     head = _md_plain(name) if name else "⚠ Nama belum diisi"
     txt = f"{head} · {PART_UNIT_SHORT[unit]} · {tgt_txt} · bobot {core.fmt_num(d['weight'])}"
@@ -854,7 +868,7 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
 
     def init_target(d: dict, unit: str) -> int:
         if d["p"] and unit == d["u0"]:
-            return max(1, int(core.num(d["p"]["target"])))  # satuan tidak berubah: pakai target tersimpan
+            return _clean_target(d["p"]["target"])  # satuan tidak berubah: pakai target tersimpan
         return default_target(unit, def_t if unit == def_unit else 1)
 
     out = []
@@ -901,7 +915,7 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
             scroll_into_view(f'[class*="{prefix}_ptflash{flash_n}_"]')
         if tok in drafts:  # bagian yang dibuang lewat tombol sudah hilang dari drafts: jangan ikut dihitung
             out.append({"key": p["key"] if p else None, "name": " ".join((d["name"] or "").split()),
-                        "unit": d["unit"], "target": int(d["target"]), "weight": d["weight"],
+                        "unit": d["unit"], "target": _clean_target(d["target"]), "weight": d["weight"],
                         "delete": d["delete"]})
     st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_part_add, args=(prefix,))
     return out
@@ -1074,7 +1088,7 @@ def edit_product_dialog(key: str, month: str) -> None:
                     state.get("productCategory", {}).pop(key, None)
             if not part_keys:  # bobot & target kartu hanya diatur di sini bila belum punya bagian
                 set_history(state, "weightHistory", month, key, weight, core.weight_for(key, pm))
-                set_history(state, "targetHistory", month, key, int(target), core.targets_at(state, pm).get(key))
+                set_history(state, "targetHistory", month, key, _clean_target(target), core.targets_at(state, pm).get(key))
             commit(state)
             clear_part_rows(f"epn_{key}")
             flash(f"✅ Produk {nm} diperbarui.")
@@ -1219,7 +1233,7 @@ def bulk_target_dialog(month_opts: list) -> None:
     keys = list(core.INPUT_KEYS)
     df = pd.DataFrame({
         "Nama": [core.product_label(k, month) for k in keys],
-        "Target": [max(1, int(core.num(tg_src.get(k)))) for k in keys],
+        "Target": [float(_clean_target(tg_src.get(k))) for k in keys],
         "Bobot": [float(core.weight_for(k, src)) for k in keys],
     })
     if src == pm:
@@ -1228,7 +1242,8 @@ def bulk_target_dialog(month_opts: list) -> None:
         df, hide_index=True, key=f"bt_ed_{month}_{ss.get('bt_ver', 0)}", disabled=["Nama"],
         column_config={
             "Nama": st.column_config.TextColumn("Nama"),
-            "Target": st.column_config.NumberColumn("Target", min_value=1, step=1, format="localized", required=True),
+            "Target": st.column_config.NumberColumn("Target", min_value=0.001, step=0.001, format="localized",
+                                                   required=True, help="Boleh desimal, mis. 1,5"),
             "Bobot": st.column_config.NumberColumn("Bobot", min_value=0.0, step=0.5, format="%g", required=True),
         }, **_editor_width_kw())
     st.caption("Target = target cabang untuk satu bulan. Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin). "
@@ -1239,13 +1254,13 @@ def bulk_target_dialog(month_opts: list) -> None:
         new = {}
         for k, (_, row) in zip(keys, edited.iterrows()):
             t, w = row["Target"], row["Bobot"]
-            if pd.isna(t) or pd.isna(w) or float(t) < 1 or float(w) < 0:
-                st.warning("Target minimal 1 dan Bobot minimal 0. Pastikan tidak ada kolom yang kosong.")
+            if pd.isna(t) or pd.isna(w) or float(t) <= 0 or float(w) < 0:
+                st.warning("Target harus lebih dari 0 dan Bobot minimal 0. Pastikan tidak ada kolom yang kosong.")
                 return
-            new[k] = (int(round(float(t))), float(w))
+            new[k] = (_clean_target(t), float(w))
         eff_t, changed = core.targets_at(state, month), 0
         for k, (t, w) in new.items():
-            if t != int(core.num(eff_t.get(k))) or abs(w - core.weight_for(k, month)) > 1e-9:
+            if abs(t - core.num(eff_t.get(k))) > 1e-9 or abs(w - core.weight_for(k, month)) > 1e-9:
                 changed += 1
         for k, (t, w) in new.items():
             set_history(state, "targetHistory", month, k, t, core.targets_at(state, pm).get(k))
