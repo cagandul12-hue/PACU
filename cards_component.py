@@ -24,20 +24,24 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden}
    sejumlah baris sesuai tingginya (dihitung oleh layout() di bawah). */
 #grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:4px;column-gap:16px;row-gap:0;
 padding:12px 3px 0;grid-auto-flow:row!important;align-items:start!important}
-@media (max-width:760px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:480px){#grid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){#grid{grid-template-columns:minmax(0,1fr)}}
 #grid>.item{height:auto!important;padding-bottom:16px;box-sizing:border-box}
 #grid>.item>.ptc{height:auto!important}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .item .ptc{height:100%;box-sizing:border-box}
 .item:active{cursor:grabbing}
-.tools{display:flex;gap:6px;flex:none}
+.tools{display:flex;gap:6px;flex:none;align-items:center}
+/* tombol hapus dipisah jauh dari pensil (dengan garis pemisah) agar tidak salah pencet */
+.tool-btn.danger{margin-left:12px;position:relative}
+.tool-btn.danger:before{content:"";position:absolute;left:-10px;top:20%;height:60%;width:1px;background:var(--bd)}
 .tool-btn{width:28px;height:28px;border-radius:9px;border:1px solid var(--bd);background:var(--soft);color:var(--head);
 cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:opacity .12s,background .12s,color .12s}
 .tool-btn:hover,.tool-btn:focus-visible{opacity:1;background:var(--light-blue);outline:none}
 .tool-btn.danger:hover,.tool-btn.danger:focus-visible{background:var(--rbg);color:var(--red)}
 .tool-btn svg{width:15px;height:15px;pointer-events:none}
-@media (pointer:coarse){.tool-btn{width:38px;height:38px;border-radius:11px}.tool-btn svg{width:18px;height:18px}.tools{gap:8px}}
+@media (pointer:coarse){.tool-btn{width:40px;height:40px;border-radius:11px}.tool-btn svg{width:18px;height:18px}
+.tool-btn.danger{margin-left:22px}.tool-btn.danger:before{left:-15px}}
 .sortable-ghost{opacity:.35}
 .sortable-chosen .ptc{transform:scale(1.03);box-shadow:0 18px 38px rgba(0,0,0,.28)!important}
 .sortable-drag .ptc{animation:wiggle .28s ease-in-out infinite alternate}

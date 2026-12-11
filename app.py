@@ -625,15 +625,22 @@ def amount_input(col, label: str, value, key: str, min_value=1, **kw):
     """Kolom angka bertitik ribuan (mis. 1.000.000 atau 1.000.000,2). Titik dipasang otomatis; ketikan tanpa titik
     pun diterima. Koma = desimal (maks 3 angka), mis. 1,5. Kosong/0 -> min_value."""
     ss = st.session_state
-    if key not in ss:
-        ss[key] = fmt_thousands(value) if (core.num(value) > 0 or min_value > 0) else ""
-    kw.setdefault("help", "Pakai koma untuk desimal, mis. 1,5 atau 1.000.000,25")
+    if key not in ss or not isinstance(ss[key], str):
+        cur = ss.get(key, value)
+        ss[key] = fmt_thousands(cur) if (core.num(cur) > 0 or min_value > 0) else ""
+    kw.setdefault("help", "Koma = desimal (mis. 1,5). Boleh singkatan: 45 M, 1,5 jt, 500 rb, 2 T — "
+                          "otomatis jadi angka lengkap.")
     col.text_input(label, key=key, on_change=cb_fmt_amount, args=(key, min_value), **kw)
     return _amount_value(ss.get(key), min_value)
 
 
 def product_input(col, product_key: str, label: str, **kw):
-    """number_input yang menyesuaikan satuan: Rupiah memakai langkah besar."""
+    """Kolom input sesuai satuan: Rupiah = kolom teks bertitik ribuan (boleh singkatan 45 M / 1,5 jt),
+    Persen = desimal, Jumlah = bilangan bulat."""
+    if core.is_rupiah(product_key):
+        kw.pop("min_value", None)
+        return amount_input(col, label, kw.pop("value", 0), kw.pop("key"), min_value=0,
+                            placeholder="Contoh: 1.500.000 atau 1,5 jt", **kw)
     if core.is_percent(product_key):  # persen: boleh desimal (mis. 72,5)
         if "value" in kw:
             kw["value"] = float(kw["value"] or 0)
@@ -644,16 +651,16 @@ def product_input(col, product_key: str, label: str, **kw):
 
 def qty(key: str, v):
     """Nilai input sesuai satuan: persen bisa desimal, selain itu bilangan bulat."""
-    n = core.num(v)
-    if core.is_percent(key):
-        return int(n) if n % 1 == 0 else round(n, 2)
+    n = core.parse_amount(v) if isinstance(v, str) else core.num(v)
+    if core.is_percent(key) or core.is_rupiah(key):
+        return int(n) if n % 1 == 0 else round(n, 3)
     return int(n)
 
 
 def _reset_numbers() -> None:
     ss = st.session_state
     for k in PRODUCT_KEYS:
-        ss[f"f_{k}"] = 0.0 if core.is_percent(k) else 0
+        ss[f"f_{k}"] = "" if core.is_rupiah(k) else (0.0 if core.is_percent(k) else 0)
     ss["f_remarks"] = ""
 
 
@@ -1805,6 +1812,16 @@ with tab_sum:
     def card_rate(key: str) -> float:
         return core.card_summary(key, totals, targets)["rate"]
 
+    def needs_push(key: str) -> bool:
+        """Perlu didorong: capaian < 80%, atau ada indikator 'turun = bagus' yang lewat batas."""
+        if card_rate(key) < 80:
+            return True
+        for pk in core.PARTS.get(key) or [key]:
+            if (core.lower_is_better(pk) and not core.no_data(pk, totals.get(pk))
+                    and core.achievement_for(pk, totals.get(pk), targets.get(pk)) < 100):
+                return True
+        return False
+
     def apply_card_drop(ev, keyset: set, comp_key: str) -> bool:
         """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
         if not can_edit:  # terkunci: abaikan edit/hapus/geser kartu
@@ -1849,9 +1866,20 @@ with tab_sum:
 
     from contextlib import nullcontext
     groups = core.group_cards(state)
+    only_low = st.toggle("🎯 Tampilkan yang perlu didorong saja (di bawah 80% / lewat batas)", key="only_low",
+                         help="Sembunyikan produk yang sudah aman, supaya saat rapat langsung terlihat yang perlu dikejar.")
+    if only_low:
+        n_all = sum(len(g) for _, g in groups)
+        groups = [(cat, [k for k in g if needs_push(k)]) for cat, g in groups]
+        groups = [(cat, g) for cat, g in groups if g]
+        n_low = sum(len(g) for _, g in groups)
+        if not n_low:
+            st.success("Semua produk sudah di atas 80% dan tidak ada yang lewat batas 👍")
+        else:
+            st.caption(f"Menampilkan {n_low} dari {n_all} produk yang perlu didorong.")
     for cat, gkeys in groups:
         if cat is None:  # belum ada kategori: tampilan satu kelompok seperti biasa
-            render_cards(set(gkeys), "cards_sortable")
+            render_cards(set(gkeys), "cards_sortable_low" if only_low else "cards_sortable")
             continue
         rates = [card_rate(k) for k in gkeys]
         avg = sum(min(r, 100) for r in rates) / len(rates)  # tiap produk dihitung maksimal 100%
@@ -1859,7 +1887,7 @@ with tab_sum:
         nm = str(cat["name"]).replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
         label = f"{dot} **{nm}** · {fmt_pct(avg)} · {sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai"
         with st.expander(label, expanded=True):
-            render_cards(set(gkeys), f"cards_sortable_{cat['id'] or 'none'}")
+            render_cards(set(gkeys), f"cards_sortable_{cat['id'] or 'none'}" + ("_low" if only_low else ""))
     if can_edit:
         h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
         h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
@@ -1922,8 +1950,11 @@ with tab_in:
                     cell = pbox.container()
                     product_input(cell, key, label, key=f"f_{key}")
                     last = core.last_recorded(all_records, key)
-                    cell.caption(f"Terakhir tercatat: {fmt_pct(last[0])} pada {short_date(last[1])}" if last
-                                 else "Belum ada nilai tercatat")
+                    lim = (f" · batas maks {core.fmt_value(key, core.targets_at(state, f_month).get(key))}"
+                           if core.lower_is_better(key) else "")
+                    cell.caption((f"📌 Nilai terakhir: **{fmt_pct(last[0])}** ({short_date(last[1])}) · isi posisi "
+                                  "terbaru, tidak dijumlah" if last else "📌 Belum ada nilai tercatat · isi posisi terbaru")
+                                 + lim)
                 else:
                     product_input(pbox, key, label, key=f"f_{key}")
             st.text_input("Remark / Status", key="f_remarks",

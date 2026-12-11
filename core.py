@@ -299,8 +299,22 @@ def fmt_rp_short(n: Any) -> str:
     return fmt_rp(v)
 
 
+_SUFFIX = {"t": 1e12, "triliun": 1e12, "m": 1e9, "miliar": 1e9, "milyar": 1e9, "jt": 1e6, "juta": 1e6,
+           "rb": 1e3, "ribu": 1e3, "k": 1e3}
+_SUFFIX_RE = re.compile(r"^\s*(?:rp\.?)?\s*([\d.,]+)\s*(triliun|miliar|milyar|juta|ribu|jt|rb|t|m|k)\.?\s*$", re.I)
+
+
 def parse_amount(text: Any) -> float | int:
-    """Baca angka ketikan pengguna: '1.250.000.000', '500000', '1,5' -> angka. Tidak valid -> 0."""
+    """Baca angka ketikan pengguna: '1.250.000.000', '500000', '1,5' -> angka. Tidak valid -> 0.
+    Singkatan juga diterima: '45 M' / '45 miliar', '1,5 jt' / '1,5 juta', '500 rb', '2 T'."""
+    if not isinstance(text, (int, float)):
+        m = _SUFFIX_RE.match(str(text or ""))
+        if m:
+            base = m.group(1)
+            if "," not in base and base.count(".") == 1 and len(base.split(".")[1]) != 3:  # '1.5 M' = 1,5 M
+                base = base.replace(".", ",")
+            v = parse_amount(base) * _SUFFIX[m.group(2).lower()]
+            return int(round(v)) if abs(v - round(v)) < 1e-6 else round(v, 3)
     if isinstance(text, (int, float)):
         v = float(text)
     else:
