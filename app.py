@@ -332,6 +332,9 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
    Hasilnya kartu 2 bagian setinggi 2 kartu biasa yang ditumpuk, dan celah di antara kartu = jarak grid biasa. */
 .cards3,*:has(> .ptc),*:has(> * > .ptc),*:has(> * > * > .ptc){align-items:stretch!important;grid-auto-flow:row dense!important}
 .cards3{gap:14px}
+/* mode terkunci (tanpa komponen geser): kolom bertumpuk, tinggi kartu = isinya, tanpa kotak kosong */
+.cards3{display:block!important;columns:3 280px;column-gap:14px}
+.cards3>.ptc{display:block;break-inside:avoid;height:auto!important;margin:0 0 14px}
 *:has(> .ptc):not(:has(> .ptc ~ .ptc)):not(.cards3),*:has(> * > .ptc):not(:has(> * ~ * > .ptc)):not(:has(> * > .ptc ~ .ptc)){height:100%}
 .ptc{height:100%!important;box-sizing:border-box;align-self:stretch!important}
 .ptc.span-2,*:has(.ptc.span-2):not(:has(.ptc:not(.span-2))){grid-row:span 2}

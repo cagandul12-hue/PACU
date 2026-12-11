@@ -20,9 +20,14 @@ _HTML = r"""<!doctype html>
 <style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 #probe{position:absolute;width:0;height:0;visibility:hidden;background:var(--card,#fff)}
-#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:12px 3px 14px}
-@media (max-width:760px){#grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:480px){#grid{grid-template-columns:1fr}.item{grid-row:auto!important}}
+/* Susunan "masonry": tinggi kartu = isinya (tanpa ruang kosong). Baris grid 4px; tiap kartu menempati
+   sejumlah baris sesuai tingginya (dihitung oleh layout() di bawah). */
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:4px;column-gap:16px;row-gap:0;
+padding:12px 3px 0;grid-auto-flow:row!important;align-items:start!important}
+@media (max-width:760px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:480px){#grid{grid-template-columns:minmax(0,1fr)}}
+#grid>.item{height:auto!important;padding-bottom:16px;box-sizing:border-box}
+#grid>.item>.ptc{height:auto!important}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .item .ptc{height:100%;box-sizing:border-box}
 .item:active{cursor:grabbing}
@@ -33,7 +38,6 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
 .tool-btn.danger:hover,.tool-btn.danger:focus-visible{background:var(--rbg);color:var(--red)}
 .tool-btn svg{width:15px;height:15px;pointer-events:none}
 @media (pointer:coarse){.tool-btn{width:38px;height:38px;border-radius:11px}.tool-btn svg{width:18px;height:18px}.tools{gap:8px}}
-@media (max-width:480px){#grid{gap:12px}}
 .sortable-ghost{opacity:.35}
 .sortable-chosen .ptc{transform:scale(1.03);box-shadow:0 18px 38px rgba(0,0,0,.28)!important}
 .sortable-drag .ptc{animation:wiggle .28s ease-in-out infinite alternate}
@@ -57,12 +61,22 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     document.documentElement.style.colorScheme = lum < 0.5 ? 'dark' : 'light';
   }
   function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
+  var ROW = 4, cardObs = window.ResizeObserver ? new ResizeObserver(function () { layout(); }) : null;
+  function layout() {  // tiap kartu menempati baris sebanyak tingginya sendiri -> tidak ada kotak kosong
+    [].forEach.call(grid.children, function (it) {
+      var card = it.firstElementChild;
+      if (!card) return;
+      var span = Math.max(1, Math.ceil((card.getBoundingClientRect().height + 16) / ROW));
+      if (it.style.gridRowEnd !== 'span ' + span) { it.style.gridRow = 'auto'; it.style.gridRowEnd = 'span ' + span; }
+    });
+    setHeight();
+  }
   function onEnd(evt) {
     if (evt.oldIndex === evt.newIndex) return;
     var order = [].map.call(grid.children, function (el) { return el.getAttribute('data-key'); });
     lastSig = JSON.stringify(order.map(function (k) { return [k, cardMap[k], spanMap[k] || 1]; }));
     send('streamlit:setComponentValue', {value: {order: order, n: Date.now()}, dataType: 'json'});
-    setTimeout(setHeight, 50);
+    setTimeout(layout, 50);
   }
   function render(args) {
     if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; syncScheme(); }
@@ -72,9 +86,10 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     var sig = JSON.stringify(cards.map(function (c) { return [c.key, c.html, c.span || 1]; }));
     if (sig !== lastSig) {
       grid.innerHTML = cards.map(function (c) {
-        return '<div class="item" data-key="' + c.key + '"' + (c.span > 1 ? ' style="grid-row:span ' + c.span + '"' : '') + '>' + c.html + '</div>';
+        return '<div class="item" data-key="' + c.key + '">' + c.html + '</div>';
       }).join('');
       lastSig = sig;
+      if (cardObs) { cardObs.disconnect(); [].forEach.call(grid.children, function (it) { if (it.firstElementChild) cardObs.observe(it.firstElementChild); }); }
     }
     if (!sortable) {
       sortable = Sortable.create(grid, {
@@ -83,7 +98,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
         ghostClass: 'sortable-ghost', chosenClass: 'sortable-chosen', dragClass: 'sortable-drag', onEnd: onEnd
       });
     }
-    setTimeout(setHeight, 30);
+    layout(); setTimeout(layout, 60); setTimeout(layout, 400);  // ulang setelah font termuat
   }
   grid.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('.tool-btn') : null;
@@ -99,7 +114,8 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     if (e.data && e.data.type === 'streamlit:render') render(e.data.args || {});
   });
   if (window.ResizeObserver) new ResizeObserver(setHeight).observe(grid);
-  window.addEventListener('resize', setHeight);
+  window.addEventListener('resize', layout);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
   send('streamlit:componentReady', {apiVersion: 1});
   setHeight();
 })();
