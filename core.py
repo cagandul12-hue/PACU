@@ -11,6 +11,7 @@ import io
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -373,12 +374,16 @@ def card_summary(key: str, totals: dict, targets: dict) -> dict:
     pkeys = PARTS.get(key)
     if not pkeys:
         real, target = num(totals.get(key)), num(targets.get(key))
-        return {"real": real, "target": target, "rate": product_achievement(real, target), "uniform": True}
+        return {"real": real, "target": target, "rate": achievement_for(key, real, target), "uniform": True}
     units = {PRODUCT_UNITS.get(p) for p in pkeys}
-    rates = [product_achievement(totals.get(p), targets.get(p)) for p in pkeys]
-    if len(units) == 1 and "persen" not in units:
+    dirs = {direction_of(p) for p in pkeys}
+    rates = [achievement_for(p, totals.get(p), targets.get(p)) for p in pkeys]
+    filled = [i for i, p in enumerate(pkeys) if not no_data(p, totals.get(p))]  # yang belum diisi tidak dirata-rata
+    if filled and len(filled) < len(pkeys):
+        pkeys, rates = [pkeys[i] for i in filled], [rates[i] for i in filled]
+    if len(units) == 1 and "persen" not in units and len(dirs) == 1:
         real, target = sum(num(totals.get(p)) for p in pkeys), sum(num(targets.get(p)) for p in pkeys)
-        return {"real": real, "target": target, "rate": product_achievement(real, target), "uniform": True}
+        return {"real": real, "target": target, "rate": achievement_for(pkeys[0], real, target), "uniform": True}
     low_i = min(range(len(pkeys)), key=lambda i: rates[i])  # bagian dengan capaian terendah (yang menarik turun)
     lowest = (pkeys[low_i], rates[low_i]) if len(pkeys) > 1 and max(rates) - rates[low_i] > 1e-9 else None
     return {"real": 0.0, "target": 0.0, "rate": sum(rates) / len(rates), "uniform": False, "lowest": lowest}
@@ -386,6 +391,66 @@ def card_summary(key: str, totals: dict, targets: dict) -> dict:
 
 def product_achievement(realization: float, target: float) -> float:
     return (num(realization) / num(target)) * 100 if num(target) > 0 else 0.0
+
+
+# ----------------------------------------------------------------------------
+# Arah target: "up" = makin tinggi makin baik (default), "down" = makin rendah makin baik (target = batas maksimal,
+# mis. NPL, Kol 2). Disimpan di state["productDirection"]; tanpa pengaturan, nama NPL/Kol 2-5/DPD otomatis "down".
+# ----------------------------------------------------------------------------
+DIRECTION: dict = {}
+DIRECTION_LABELS = {"up": "Naik = bagus (target capaian)", "down": "Turun = bagus (batas maksimal)"}
+_LOWER_HINT = re.compile(r"\b(npl|kol\.?\s*[2-5]|dpd|non[\s-]?performing|kredit\s+bermasalah)\b", re.I)
+
+
+def direction_auto(key: str) -> str:
+    """Arah bawaan dari nama produk (NPL/Kol 2 dst. -> 'down')."""
+    return "down" if _LOWER_HINT.search(PRODUCT_LABELS.get(key, "")) else "up"
+
+
+def direction_of(key: str) -> str:
+    d = DIRECTION.get(key)
+    return d if d in ("up", "down") else direction_auto(key)
+
+
+def lower_is_better(key: str) -> bool:
+    return direction_of(key) == "down"
+
+
+def no_data(key: str, realization) -> bool:
+    """Target 'turun = bagus' bersatuan Persen yang belum diisi (0 = belum ada input, bukan 'aman')."""
+    return lower_is_better(key) and is_percent(key) and num(realization) <= 0
+
+
+def achievement_for(key: str, realization, target) -> float:
+    """Capaian sesuai arah target. 'down': di bawah/sama dengan batas = 100% (aman); lewat batas turun
+    sebanding (mis. realisasi 1,25x batas = 80%)."""
+    if not lower_is_better(key):
+        return product_achievement(realization, target)
+    r, t = num(realization), num(target)
+    if r <= t:
+        return 100.0
+    return (t / r) * 100 if t > 0 else 0.0
+
+
+def status_text_for(key: str, rate: float) -> str:
+    """Label status kartu: Achieved/On Track/Need Push, atau Aman/Lewat Batas untuk target 'turun = bagus'."""
+    if lower_is_better(key):
+        return "Aman" if rate >= 100 else "Lewat Batas"
+    return product_status_text(rate)
+
+
+def gap_text(key: str, realization, target) -> str:
+    """Kalimat sisa/selisih terhadap target, lengkap dengan satuannya."""
+    r, t = num(realization), num(target)
+    if lower_is_better(key):
+        if r <= 0 and is_percent(key):
+            return "Belum ada input"
+        if r <= t:
+            return f"Aman · {fmt_value(key, t - r)} di bawah batas"
+        return f"Lewat batas {fmt_value(key, r - t)}"
+    if t > 0 and r >= t:
+        return "Target tercapai 🎉"
+    return f"Kurang {fmt_value(key, t - r)} lagi"
 
 
 # ----------------------------------------------------------------------------
@@ -576,7 +641,7 @@ def product_summary_rows(records, product_targets, start, end):
         target = num(product_targets.get(k))
         real = totals[k]
         rows.append([product_label(k, lbl_m), target, real,
-                     round(product_achievement(real, target), 2), start, end])
+                     round(achievement_for(k, real, target), 2), start, end])
     return rows
 
 
@@ -838,11 +903,14 @@ def normalize_state(data: dict | None) -> dict:
     valid_ct = {x["id"] for x in categories}
     raw_pc = data.get("productCategory") if isinstance(data.get("productCategory"), dict) else {}
     product_category = {k: v for k, v in raw_pc.items() if k in CARD_KEYS and v in valid_ct}
+    raw_dir = data.get("productDirection") if isinstance(data.get("productDirection"), dict) else {}
+    product_direction = {k: v for k, v in raw_dir.items() if k in PRODUCT_POINTS and v in ("up", "down")}
+    DIRECTION.clear(); DIRECTION.update(product_direction)
     return {"employees": employees, "records": records, "productTargets": targets,
             "customProducts": customs, "productWeights": weights, "productNames": names,
             "removedProducts": removed, "productOrder": order, "productParts": parts, "targetHistory": target_history, "weightHistory": weight_history,
             "nameHistory": name_history, "categories": categories, "productCategory": product_category,
-            "lastUpdate": data.get("lastUpdate")}
+            "productDirection": product_direction, "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -917,6 +985,7 @@ class FirebaseStore:
             "nameHistory": state.get("nameHistory") or None,
             "categories": state.get("categories") or None,
             "productCategory": state.get("productCategory") or None,
+            "productDirection": state.get("productDirection") or None,
             "lastUpdate": int(time.time() * 1000),
         }
         r = requests.patch(self.url, params=self._params(), json=payload, timeout=15)

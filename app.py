@@ -365,6 +365,22 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]{min-width:0!important;width:auto!important;flex:0 0 auto!important}
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="stColumn"]:nth-child(2),
 [data-testid="stHorizontalBlock"]:has(.mnav-mark)>[data-testid="column"]:nth-child(2){flex:1 1 auto!important}
+/* Bagian produk: satu baris ringkas per bagian, klik untuk rincian */
+.ptc .prows{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.ptc .prow{border:1px solid var(--bd);border-radius:14px;background:var(--soft);transition:background .12s}
+.ptc .prow[open]{background:var(--card)}
+.ptc .prow summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;
+align-items:center;gap:3px 10px;padding:10px 12px 9px}
+.ptc .prow summary::-webkit-details-marker{display:none}
+.ptc .prow .pn{color:var(--head);font-weight:900;font-size:12.5px;letter-spacing:.4px;text-transform:uppercase;
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptc .prow .pn:before{content:"▸";display:inline-block;width:14px;color:var(--gray);transition:transform .15s}
+.ptc .prow[open] .pn:before{transform:rotate(90deg)}
+.ptc .prow .pv{grid-column:1/-1;color:var(--gray);font-size:13px;padding-left:14px;overflow-wrap:anywhere}
+.ptc .prow .pv b{color:var(--head);font-weight:900;font-size:14px}
+.ptc .prow .status{padding:2px 9px;font-size:11.5px}
+.ptc .prow .bar{grid-column:1/-1;height:6px;margin:4px 0 0}
+.ptc .prow .pd{padding:0 12px 10px 26px;color:var(--gray);font-size:12px;line-height:1.5}
 .ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
@@ -396,6 +412,7 @@ color:var(--head);border:1px solid var(--chipbd);white-space:nowrap}
 .status.green{background:var(--gbg);color:var(--green)}
 .status.orange{background:var(--obg);color:var(--otext)}
 .status.red{background:var(--rbg);color:var(--red)}
+.status.none{background:var(--soft);color:var(--gray);border:1px dashed var(--bd)}
 .bar{height:9px;width:100%;min-width:80px;background:var(--barbg);border-radius:999px;overflow:hidden}
 .bar>span{display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--green));border-radius:999px}
 .empty{text-align:center;color:var(--gray);padding:26px;background:var(--soft);border-radius:16px;border:1px dashed var(--line);line-height:1.6;margin:6px 0 18px}
@@ -805,6 +822,24 @@ def default_target(unit: str, base):
 
 
 PART_UNIT_SHORT = {"jumlah": "Jumlah", "rupiah": "Rupiah", "persen": "Persen"}
+DIR_KEYS = ["up", "down"]
+
+
+def direction_select(col, key: str, value: str) -> str:
+    """Pilihan arah target: naik = bagus (default) atau turun = bagus (NPL, Kol 2, dsb.)."""
+    return col.selectbox("Arah target", DIR_KEYS, index=DIR_KEYS.index(value if value in DIR_KEYS else "up"),
+                         format_func=core.DIRECTION_LABELS.get, key=key,
+                         help="Pilih 'Turun = bagus' untuk indikator seperti NPL / Kol 2: target dianggap batas "
+                              "maksimal, di bawah batas = Aman, di atas batas = Lewat Batas.")
+
+
+def save_direction(state: dict, key: str, value: str, auto: str) -> None:
+    """Simpan arah hanya bila berbeda dari arah otomatis (dari nama produk)."""
+    dmap = state.setdefault("productDirection", {})
+    if value == auto:
+        dmap.pop(key, None)
+    else:
+        dmap[key] = value
 
 
 def _md_plain(s: str) -> str:
@@ -820,7 +855,8 @@ def part_summary(d: dict) -> str:
                else core.fmt_num(tgt, 3) + ("%" if unit == "persen" else ""))
     name = d["name"].strip()
     head = _md_plain(name) if name else "⚠ Nama belum diisi"
-    txt = f"{head} · {PART_UNIT_SHORT[unit]} · {tgt_txt} · bobot {core.fmt_num(d['weight'])}"
+    arah = " · turun = bagus" if d.get("dir") == "down" else ""
+    txt = f"{head} · {PART_UNIT_SHORT[unit]} · {tgt_txt}{arah} · bobot {core.fmt_num(d['weight'])}"
     return f"🗑️ ~~{txt}~~ (akan dihapus)" if d["delete"] else txt
 
 
@@ -878,7 +914,8 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
         if d is None:
             u0 = p["unit"] if p else def_unit
             d = {"p": p, "u0": u0, "name": p["name"] if p else "", "unit": u0, "target": 0,
-                 "weight": float(core.num(p["weight"] if p else def_w)), "delete": False}
+                 "weight": float(core.num(p["weight"] if p else def_w)), "delete": False,
+                 "dir": (p or {}).get("dir") or "up"}
             d["target"] = init_target(d, u0)
             drafts[tok] = d
         sx = f"{tok}|{month}"
@@ -906,6 +943,7 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
                 d["unit"] = unit
                 d["weight"] = c3.number_input("Bobot", min_value=0.0, step=0.5, format="%g",
                                               value=float(d["weight"]), key=f"{prefix}_w_{sx}")
+                d["dir"] = direction_select(st, f"{prefix}_dir_{sx}", d["dir"])
                 if p:
                     d["delete"] = st.checkbox("Hapus bagian ini", value=d["delete"], key=f"{prefix}_d_{sx}")
                 else:
@@ -916,7 +954,7 @@ def part_editor(prefix: str, existing: list[dict], month: str, def_unit: str, de
         if tok in drafts:  # bagian yang dibuang lewat tombol sudah hilang dari drafts: jangan ikut dihitung
             out.append({"key": p["key"] if p else None, "name": " ".join((d["name"] or "").split()),
                         "unit": d["unit"], "target": _clean_target(d["target"]), "weight": d["weight"],
-                        "delete": d["delete"]})
+                        "delete": d["delete"], "dir": d["dir"]})
     st.button("＋ Tambah bagian", key=f"{prefix}_add", on_click=cb_part_add, args=(prefix,))
     return out
 
@@ -1005,7 +1043,8 @@ def edit_product_dialog(key: str, month: str) -> None:
     if part_keys:
         st.markdown("**Bagian produk** · klik satu baris untuk membuka rinciannya; urutan diubah dengan ▲ ▼")
         existing = [{"key": pk, "name": core.name_at(pk, month), "target": core.num(tg_m.get(pk)),
-                     "weight": core.weight_for(pk, month), "unit": core.PRODUCT_UNITS.get(pk, unit0)}
+                     "weight": core.weight_for(pk, month), "unit": core.PRODUCT_UNITS.get(pk, unit0),
+                     "dir": core.direction_of(pk)}
                     for pk in part_keys]
         rows = part_editor(f"epn_{key}", existing, month, unit0, tg_m.get(key), core.weight_for(key, month))
         st.caption("Tambahkan sebanyak yang diperlukan, lalu tekan Simpan sekali. Mengganti satuan bagian mengubah cara "
@@ -1018,6 +1057,7 @@ def edit_product_dialog(key: str, month: str) -> None:
                                  value=float(core.weight_for(key, month)), key=f"ep_w_{key}_{month}")
         target = amount_input(c2, "Target cabang" + core.unit_suffix(key), default_target(unit0, tg_m.get(key)),
                               f"ep_t_{key}_{month}")
+        card_dir = direction_select(st, f"ep_dir_{key}", core.direction_of(key))
         st.caption(f"Satuan: {core.UNIT_LABELS[unit0]} (satuan kartu tidak dapat diubah; bagian boleh punya satuan sendiri). "
                    "Bobot = poin karyawan per 1 satuan (isi 0 bila tidak menambah poin); mengubah bobot menghitung "
                    "ulang poin seluruh data lama.")
@@ -1045,10 +1085,11 @@ def edit_product_dialog(key: str, month: str) -> None:
                 same_unit = r["unit"] == core.PRODUCT_UNITS.get(r["key"], unit0)
                 final.append({"key": r["key"], "name": old["name"], "weight": old.get("weight"),
                               "unit": old.get("unit") if same_unit else r["unit"],
-                              "_n": r["name"], "_t": r["target"], "_w": w, "_old": True})
+                              "_n": r["name"], "_t": r["target"], "_w": w, "_old": True, "_d": r["dir"]})
             else:
                 p = new_part(r["name"], int(w) if w % 1 == 0 else round(w, 2), r["unit"])
                 p["_t"] = r["target"]
+                p["_d"] = r["dir"]
                 final.append(p)
         pm = prev_month(month)
         eff_names = [p.get("_n", p["name"]) for p in final]  # nama bagian yang berlaku pada bulan ini
@@ -1070,6 +1111,14 @@ def edit_product_dialog(key: str, month: str) -> None:
                 t_new = p.pop("_t")
                 w_new = p.pop("_w", None)
                 n_new = p.pop("_n", None)
+                d_new = p.pop("_d", "up")
+                dmap = state.setdefault("productDirection", {})
+                if d_new == "down":  # arah bagian disimpan eksplisit (nama bisa berubah)
+                    dmap[p["key"]] = "down"
+                elif dmap.get(p["key"]) == "down" or core.direction_auto(p["key"]) == "down":
+                    dmap[p["key"]] = "up"
+                else:
+                    dmap.pop(p["key"], None)
                 if p.pop("_old", False):  # bagian lama: nama, target & bobot berlaku mulai bulan ini
                     set_name_history(state, month, p["key"], n_new, core.name_at(p["key"], pm))
                     set_history(state, "targetHistory", month, p["key"], t_new, core.targets_at(state, pm).get(p["key"]))
@@ -1087,6 +1136,7 @@ def edit_product_dialog(key: str, month: str) -> None:
                 else:
                     state.get("productCategory", {}).pop(key, None)
             if not part_keys:  # bobot & target kartu hanya diatur di sini bila belum punya bagian
+                save_direction(state, key, card_dir, core.direction_auto(key))
                 set_history(state, "weightHistory", month, key, weight, core.weight_for(key, pm))
                 set_history(state, "targetHistory", month, key, _clean_target(target), core.targets_at(state, pm).get(key))
             commit(state)
@@ -1305,6 +1355,7 @@ def render_add_panel(state: dict) -> None:
         amount_input(b1, "Target cabang", 0, "ap_target", min_value=0, placeholder="Contoh: 500.000.000")
         p_target = st.session_state.get("ap_target", "")
         p_weight = b2.number_input("Bobot poin", min_value=0.0, step=0.5, value=0.0, format="%g", key="ap_weight")
+        p_dir = direction_select(st, "ap_dir", "up")
         st.markdown("**Bagian produk (opsional)**")
         st.caption("Pecah kartu menjadi beberapa blok (mis. Ureg dan Usak), masing-masing dengan satuan, target dan bobot "
                    "sendiri. Klik ＋ Tambah bagian sebanyak yang diperlukan, lalu tekan Tambah Produk sekali. "
@@ -1316,7 +1367,7 @@ def render_add_panel(state: dict) -> None:
         cancel = c2.button("Batal", key="ap_cancel")
         if cancel:
             clear_part_rows("apn")
-            for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat"):
+            for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat", "ap_dir"):
                 st.session_state.pop(k_, None)
             st.session_state["show_add"] = False
             st.rerun()
@@ -1345,6 +1396,8 @@ def render_add_panel(state: dict) -> None:
                         p = new_part(r_["name"], int(w_) if w_ % 1 == 0 else round(w_, 2), r_["unit"])
                         plist.append(p)
                         state["productTargets"][p["key"]] = r_["target"]
+                        if r_["dir"] == "down":
+                            state.setdefault("productDirection", {})[p["key"]] = "down"
                     state["productParts"][key] = plist
                 state["customProducts"].append({"key": key, "name": name,
                                                 "unit": p_unit, "weight": pw_})
@@ -1352,6 +1405,8 @@ def render_add_panel(state: dict) -> None:
                 state["productOrder"] = [k for k in state.get("productOrder", []) if k != key] + [key]
                 if p_cat:
                     state.setdefault("productCategory", {})[key] = p_cat
+                if p_dir == "down":
+                    state.setdefault("productDirection", {})[key] = "down"
                 try:
                     commit(state)
                     saved = load_state()  # baca ulang untuk memastikan benar-benar tersimpan
@@ -1363,7 +1418,7 @@ def render_add_panel(state: dict) -> None:
                              "Cek kotak “🔧 Cek koneksi penyimpanan” di bagian bawah halaman.")
                     return
                 clear_part_rows("apn")
-                for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat"):
+                for k_ in ("ap_name", "ap_unit", "ap_target", "ap_weight", "ap_cat", "ap_dir"):
                     st.session_state.pop(k_, None)
                 st.session_state["show_add"] = False
                 flash(f"✅ Produk {name} ditambahkan.")
@@ -1646,7 +1701,7 @@ with tab_sum:
 
     hd1, hd_cat, hd_bt, hd2 = st.columns([7, 2.2, 3, 1], vertical_alignment="center")
     with hd1:
-        section("Target & Realisasi Produk", f"Realisasi dari seluruh input pada periode terpilih · {target_note}")
+        section("Target & Realisasi Produk", f"Angka kartu = realisasi / target cabang dari seluruh input pada periode terpilih · {target_note}")
     if can_edit and hd_cat.button("🗂️ Kategori", key="cat_btn", help="Kelompokkan kartu produk (mis. Kredit Consumer, DPK)"):
         open_categories_dialog(state)
     if can_edit and hd_bt.button("🗓️ Atur Target Bulanan", key="bulk_target_btn", help="Ubah target dan bobot semua produk sekaligus"):
@@ -1662,41 +1717,74 @@ with tab_sum:
         render_add_panel(state)
     totals = core.product_realization(records)
 
-    def block_html(pk: str, label: str = "") -> tuple[str, float, float]:
-        """Satu blok angka (realisasi/target, status, bobot, bar). Mengembalikan (html, realisasi, target)."""
-        target = core.num(targets.get(pk))
-        real = totals[pk]
-        rate = core.product_achievement(real, target)
-        remain = ("Target tercapai 🎉" if real >= target
-                  else f"Kurang {core.fmt_value(pk, target - real, short=False)} lagi")
-        uname = {"rupiah": "Rupiah", "persen": "Persen"}.get(core.PRODUCT_UNITS.get(pk), "")
-        chip = (uname + " · " if uname else "") + f"Bobot {fmt_num(core.weight_for(pk, view_month))}"
-        title = f'<div class="sub-name">{esc(label.upper())}</div>' if label else ""
-        return (f"""<div class="sub">{title}
-          <div class="main">{esc(core.fmt_value(pk, real))} <span>/ {esc(core.fmt_value(pk, target))}</span></div>
-          <div class="hint">{"Realisasi terbaru" if core.is_percent(pk) else "Realisasi"} / Target Cabang · {esc(remain)}</div>
-          <div class="meta">{status_pill(rate)}{status_pill(rate, core.product_status_text(rate))}
-            <span class="chip" style="margin-left:auto">{chip}</span></div>
-          {bar(rate)}</div>""", real, target)
+    def _status_lbl(pk: str, rate: float) -> str:
+        """Satu pil status (menggantikan pil % + pil status yang dulu berulang)."""
+        txt = core.status_text_for(pk, rate)
+        return txt if core.lower_is_better(pk) else f"{fmt_pct(rate)} · {txt}"
+
+    def _target_txt(pk: str, target: float) -> str:
+        return core.fmt_value(pk, target) + (" maks" if core.lower_is_better(pk) else "")
+
+    def _weight_chip(pk: str) -> str:
+        w = core.weight_for(pk, view_month)
+        return f'<span class="chip" style="margin-left:auto">Bobot {fmt_num(w)}</span>' if w else ""
+
+    def block_html(pk: str) -> str:
+        """Kartu tanpa bagian: angka besar, sisa/selisih, satu pil status, bobot (hanya bila > 0), bar."""
+        target, real = core.num(targets.get(pk)), totals[pk]
+        rate = core.achievement_for(pk, real, target)
+        hint = ("Nilai terbaru · " if core.is_percent(pk) else "") + core.gap_text(pk, real, target)
+        empty = core.no_data(pk, real)
+        pill = ('<span class="status none">Belum diisi</span>' if empty else status_pill(rate, _status_lbl(pk, rate)))
+        return (f"""<div class="sub">
+          <div class="main">{esc(core.fmt_value(pk, real)) if not empty else "–"} <span>/ {esc(_target_txt(pk, target))}</span></div>
+          <div class="hint">{esc(hint)}</div>
+          <div class="meta">{pill}{_weight_chip(pk)}</div>
+          {bar(0 if empty else rate)}</div>""")
+
+    def part_row(pk: str) -> str:
+        """Satu bagian = satu baris ringkas; klik baris untuk melihat rinciannya."""
+        target, real = core.num(targets.get(pk)), totals[pk]
+        rate = core.achievement_for(pk, real, target)
+        empty = core.no_data(pk, real)
+        cls = "none" if empty else core.status_class(rate)
+        pill_txt = ("Belum diisi" if empty else
+                    core.status_text_for(pk, rate) if core.lower_is_better(pk) else fmt_pct(rate))
+        info = [core.gap_text(pk, real, target)]
+        if core.is_percent(pk):
+            info.append("nilai terbaru, tidak dijumlah")
+        if core.lower_is_better(pk):
+            info.append("target = batas maksimal")
+        w = core.weight_for(pk, view_month)
+        if w:
+            info.append(f"bobot {fmt_num(w)}")
+        return (f"""<details class="prow {cls}"><summary>
+          <span class="pn">{esc(core.name_at(pk, view_month))}</span>
+          <span class="status {cls}">{esc(pill_txt)}</span>
+          <span class="pv"><b>{esc("–" if empty else core.fmt_value(pk, real))}</b> / {esc(_target_txt(pk, target))}</span>
+          {bar(0 if empty else rate)}</summary>
+          <div class="pd">{esc(" · ".join(info))}</div></details>""")
+
+    def card_span(key: str) -> int:
+        n = len(core.PARTS.get(key, []))
+        return 1 if n <= 2 else (2 if n <= 5 else 3)
 
     def product_card(key: str, tools: bool = True) -> str:
         pkeys = core.PARTS.get(key)
         if pkeys:
-            blocks = [block_html(pk, core.name_at(pk, view_month)) for pk in pkeys]
-            body = "".join(b[0] for b in blocks)
-            real_all, target_all = sum(b[1] for b in blocks), sum(b[2] for b in blocks)
+            body = '<div class="prows">' + "".join(part_row(pk) for pk in pkeys) + "</div>"
             legacy = core.num(totals.get(key))
             if legacy:  # data yang tercatat sebelum produk dipecah
                 body += (f'<div class="legacy">Data sebelum dipecah: {esc(core.fmt_value(key, legacy))} '
                          '(tetap dihitung di poin karyawan)</div>')
         else:
-            body, real_all, target_all = block_html(key)[0], totals[key], core.num(targets.get(key))
+            body = block_html(key)
         summ = core.card_summary(key, totals, targets)
         rate = summ["rate"]
         total_line = ""
         if pkeys and summ["uniform"]:  # bagian bersatuan sama: ringkasan gabungan di bawah judul
             total_line = (f'<div class="ptotal {core.status_class(rate)}">Total <b>{esc(core.fmt_value(pkeys[0], summ["real"]))}'
-                          f'/{esc(core.fmt_value(pkeys[0], summ["target"]))}</b> · <b>{fmt_pct(rate)}</b></div>')
+                          f'/{esc(_target_txt(pkeys[0], summ["target"]))}</b> · <b>{fmt_pct(rate)}</b></div>')
         elif pkeys:  # satuan campur / persen: rata-rata capaian
             total_line = (f'<div class="ptotal {core.status_class(rate)}">Rata-rata capaian bagian · '
                           f'<b>{fmt_pct(rate)}</b></div>')
@@ -1705,7 +1793,7 @@ with tab_sum:
                 total_line += (f'<div class="plow {core.status_class(low[1])}">Terendah: '
                                f'<b>{esc(core.name_at(low[0], view_month))} {fmt_pct(low[1])}</b></div>')
         return f"""
-        <div class="ptc {core.status_class(rate)} span-{min(4, len(pkeys)) if pkeys else 1}">
+        <div class="ptc {core.status_class(rate)} span-{card_span(key)}">
           <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
           {total_line}
           {body}
@@ -1748,7 +1836,7 @@ with tab_sum:
         apply_card_drop(ss.get(comp_key), keyset, comp_key)
         order = [k for k in state["productOrder"] if k in keyset]
         try:
-            ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": max(1, len(core.PARTS.get(k, [])))}
+            ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": card_span(k)}
                                                   for k in order],
                                                  CSS + theme_css, key=comp_key)
             if apply_card_drop(ret, keyset, comp_key):
@@ -2098,7 +2186,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory", "productDirection")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     if can_edit:

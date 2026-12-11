@@ -28,12 +28,16 @@ def _card(key: str, totals: dict, targets: dict, month: str) -> dict:
     blocks = []
     for pk in (pkeys or [key]):
         real, tgt = totals.get(pk, 0), core.num(targets.get(pk))
+        low_ok = core.lower_is_better(pk)
+        rate = core.achievement_for(pk, real, tgt)
         blocks.append({
             "name": core.name_at(pk, month) if pkeys else "",
-            "real": core.fmt_value(pk, real), "target": core.fmt_value(pk, tgt),
-            "rate": core.product_achievement(real, tgt),
-            "done": core.num(real) >= tgt > 0,
-            "remain": "" if core.num(real) >= tgt else core.fmt_value(pk, tgt - core.num(real), short=False),
+            "real": core.fmt_value(pk, real),
+            "target": core.fmt_value(pk, tgt) + (" maks" if low_ok else ""),
+            "rate": rate, "status": "Belum diisi" if core.no_data(pk, real) else core.status_text_for(pk, rate),
+            "low": low_ok,
+            "done": (not low_ok) and core.num(real) >= tgt > 0,
+            "note": core.gap_text(pk, real, tgt),
         })
     sub = ""
     if pkeys and summ["uniform"]:
@@ -92,13 +96,15 @@ def build_text(snap: dict) -> str:
         for c in g["cards"]:
             if not c["multi"]:
                 b = c["blocks"][0]
-                L.append(f"{_DOT[_status(c['rate'])]} {c['name']}: {b['real']}/{b['target']} ({core.fmt_pct(c['rate'])})")
+                L.append(f"{_DOT[_status(c['rate'])]} {c['name']}: {b['real']}/{b['target']} "
+                         f"({b['status'] if b['low'] else core.fmt_pct(c['rate'])})")
             else:
                 L.append(f"{_DOT[_status(c['rate'])]} {c['name']}: {core.fmt_pct(c['rate'])}"
                          + (f" · {c['sub']}" if c["sub"] and c["sub"].startswith("Total") else " (rata-rata bagian)")
                          + (f" · terendah {c['lowest'][0]} {core.fmt_pct(c['lowest'][1])}" if c["lowest"] else ""))
                 for b in c["blocks"]:
-                    L.append(f"     – {b['name']}: {b['real']}/{b['target']} ({core.fmt_pct(b['rate'])})")
+                    L.append(f"     – {b['name']}: {b['real']}/{b['target']} "
+                             f"({b['status'] if b['low'] else core.fmt_pct(b['rate'])})")
         L.append("")
     need = [(c["name"], c["rate"], g["name"]) for g in snap["cat_groups"] for c in g["cards"] if c["rate"] < 80]
     L.append("*Perlu didorong (di bawah 80%)*")
@@ -241,7 +247,7 @@ def _draw_card(cv: _Canvas, x: int, y: int, w: int, h: int, c: dict) -> None:
         cv.text(ix, y + 56, b["real"], 34, True, _COL["ink"])
         cv.text(ix + cv.width(b["real"], 34, True) + 8, y + 68, f"/ {b['target']}", 20, False, _COL["gray"])
         cv.bar(ix, y + 108, iw, 14, c["rate"], col)
-        note = "Target tercapai" if b["done"] else (f"Kurang {b['remain']} lagi" if b["remain"] else "")
+        note = b["note"].replace(" 🎉", "")
         if note:
             cv.text(ix, y + 126, cv.fit(note, 15, False, iw), 15, False, _COL["gray"])
         return
@@ -256,7 +262,7 @@ def _draw_card(cv: _Canvas, x: int, y: int, w: int, h: int, c: dict) -> None:
     yy += 8
     for b in c["blocks"]:
         bc = _COL[_status(b["rate"])]
-        val = f"{b['real']} / {b['target']} · {core.fmt_pct(b['rate'])}"
+        val = f"{b['real']} / {b['target']} · {b['status'] if b['low'] else core.fmt_pct(b['rate'])}"
         cv.text(x + w - 26, yy, val, 18, False, bc, "ra")
         cv.text(ix, yy, cv.fit(b["name"], 18, True, max(60, iw - cv.width(val, 18, False) - 16)), 18, True, _COL["ink"])
         cv.bar(ix, yy + 30, iw, 10, b["rate"], bc)

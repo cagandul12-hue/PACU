@@ -79,7 +79,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     if (!sortable) {
       sortable = Sortable.create(grid, {
         animation: 200, delay: 230, delayOnTouchOnly: true, touchStartThreshold: 6,
-        filter: '.tool-btn', preventOnFilter: false,
+        filter: '.tool-btn, .prow summary', preventOnFilter: false,
         ghostClass: 'sortable-ghost', chosenClass: 'sortable-chosen', dragClass: 'sortable-drag', onEnd: onEnd
       });
     }
