@@ -670,7 +670,7 @@ def _init_form(state: dict) -> None:
     _reset_numbers()
     ss["f_emp"] = None  # default: belum memilih karyawan (boleh dikosongkan)
     ss["f_group"] = GROUPS[0]
-    ss["_confirm_noemp"] = False
+    ss["_confirm_warn"] = None
 
 
 def emp_label(name) -> str:
@@ -680,19 +680,41 @@ def emp_label(name) -> str:
 
 def cb_employee_changed() -> None:
     state = load_state()
-    st.session_state["_confirm_noemp"] = False
+    st.session_state["_confirm_warn"] = None
     emp = next((e for e in state["employees"] if e["id"] == st.session_state.get("f_emp")), None)
     if emp:
         st.session_state["f_group"] = emp["group"]
 
 
 def cb_cancel_noemp() -> None:
-    st.session_state["_confirm_noemp"] = False
+    st.session_state["_confirm_warn"] = None
+
+
+UNDO_SECONDS = 15
+
+
+def cb_undo_save() -> None:
+    """Batalkan input yang baru disimpan: hapus datanya dan kembalikan isi form agar bisa diperbaiki."""
+    ss = st.session_state
+    u = ss.pop("_undo", None)
+    if not u or time.time() - u["t"] > UNDO_SECONDS + 5:
+        flash("⌛ Waktu membatalkan sudah lewat. Hapus lewat tab Detail Input.")
+        return
+    state = load_state()
+    n = len(state["records"])
+    state["records"] = [r for r in state["records"] if r["id"] != u["id"]]
+    if len(state["records"]) == n:
+        flash("⚠️ Input tidak ditemukan (mungkin sudah dihapus).")
+        return
+    commit(state)
+    for k, v in u["form"].items():  # kembalikan isian supaya tinggal diperbaiki
+        ss[k] = v
+    flash("↶ Input dibatalkan. Isian dikembalikan ke form.")
 
 
 def cb_save_record(force_no_emp: bool = False) -> None:
     ss = st.session_state
-    ss["_confirm_noemp"] = False
+    ss["_confirm_warn"] = None
     state = load_state()
     emp = next((e for e in state["employees"] if e["id"] == ss.get("f_emp")), None)
     if not ss.get("f_date"):
@@ -705,13 +727,53 @@ def cb_save_record(force_no_emp: bool = False) -> None:
     if not any(rec[k] for k in PRODUCT_KEYS):
         flash("⚠️ Isi minimal satu produk (jumlah lebih dari 0).")
         return
-    if not emp and not force_no_emp:
-        ss["_confirm_noemp"] = True  # minta konfirmasi: memang tanpa karyawan?
-        return
+    if not force_no_emp:  # satu konfirmasi untuk semua peringatan (tanpa karyawan / angka tidak wajar)
+        warns = []
+        if not emp:
+            warns.append("<b>Karyawan belum dipilih.</b> Input akan tersimpan <b>tanpa karyawan</b>: dihitung di "
+                         "realisasi produk, tetapi tidak masuk leaderboard maupun capaian karyawan.")
+        mth = core.month_of(rec["date"])
+        for k, reasons in core.anomaly_flags(state["records"], rec, core.targets_at(state, mth)):
+            warns.append(f"<b>Angka besar:</b> {esc(core.label_at(k, mth))} = <b>{esc(core.fmt_value(k, rec[k], short=False))}</b>"
+                         f" ({esc('; '.join(reasons))}). Salah ketik nol atau satuan (M / jt)?")
+        if warns:
+            ss["_confirm_warn"] = warns
+            return
     state["records"].append(rec)
     commit(state)
+    ss["_undo"] = {"id": rec["id"], "t": time.time(), "label": emp_label(rec["employeeName"]),
+                   "form": {**{f"f_{k}": ss.get(f"f_{k}") for k in core.INPUT_KEYS},
+                            "f_remarks": ss.get("f_remarks", "")}}
     _reset_numbers()  # tanggal & karyawan dipertahankan agar input berikutnya cepat
     flash(f"✅ Tersimpan: {emp_label(rec['employeeName'])} · {fmt_num(core.point_of(rec))} poin")
+
+
+def undo_banner() -> None:
+    """Pesan 'Tersimpan' + tombol Batalkan yang aktif UNDO_SECONDS detik. Hitung mundur lewat fragment (bila Streamlit
+    mendukung); tombolnya di luar fragment supaya pembatalan memicu rerun penuh dan form ikut terisi kembali."""
+    ss = st.session_state
+    u = ss.get("_undo")
+    if not u:
+        return
+    if time.time() - u["t"] > UNDO_SECONDS:
+        ss.pop("_undo", None)
+        return
+    c1, c2 = st.columns([3, 1.2])
+
+    def msg() -> None:
+        left = int(UNDO_SECONDS - (time.time() - u["t"]))
+        if left <= 0:
+            ss.pop("_undo", None)
+            st.rerun()  # rerun penuh: banner hilang
+        st.success(f"Tersimpan: {u['label']}. Salah input? Batalkan dalam {left} detik.")
+
+    with c1:
+        frag = getattr(st, "fragment", None)
+        try:
+            _ = frag(run_every=1)(msg)() if frag else msg()  # '_ =' agar tidak tercetak 'None' (magic Streamlit)
+        except TypeError:  # Streamlit lama tanpa run_every
+            msg()
+    c2.button("↶ Batalkan", key="undo_btn", on_click=cb_undo_save)
 
 
 def new_part(name: str, weight=None, unit=None) -> dict:
@@ -1965,14 +2027,14 @@ with tab_in:
             md(f'<div class="preview">Perhitungan otomatis: {fmt_num(p_draft)} base point · '
                f'{fmt_pct(core.achievement_rate(p_draft, ss.get("f_group", "")))} dari target group</div>')
             st.button("💾 Simpan Input", type="primary", on_click=cb_save_record)
-            if ss.get("_confirm_noemp"):
-                md('''<div class="note" style="border-color:var(--orange)"><b>Karyawan belum dipilih.</b>
-                Input ini akan tersimpan <b>tanpa karyawan</b>: dihitung di realisasi produk, tetapi tidak masuk
-                leaderboard maupun capaian karyawan. Lanjutkan?</div>''')
-                q1, q2, _ = st.columns([1.6, 1, 2.4])
-                q1.button("✅ Ya, simpan tanpa karyawan", type="primary", key="noemp_ok",
+            if ss.get("_confirm_warn"):
+                md('<div class="note" style="border-color:var(--orange)">' +
+                   "<br>".join(f"⚠️ {w}" for w in ss["_confirm_warn"]) + "<br><b>Tetap simpan?</b></div>")
+                q1, q2, _ = st.columns([1.3, 1, 2.7])
+                q1.button("✅ Ya, simpan", type="primary", key="noemp_ok",
                           on_click=cb_save_record, kwargs={"force_no_emp": True})
-                q2.button("Batal", key="noemp_cancel", on_click=cb_cancel_noemp)
+                q2.button("Periksa lagi", key="noemp_cancel", on_click=cb_cancel_noemp)
+            undo_banner()
     with right:
         cur = emp_by_id.get(ss.get("f_emp"))
         prog = core.employee_progress(employees, records, cur["name"], n_months) if cur else None

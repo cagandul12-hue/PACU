@@ -330,6 +330,30 @@ def parse_amount(text: Any) -> float | int:
     return int(v) if v % 1 == 0 else round(v, 3)
 
 
+def anomaly_flags(records, rec: dict, targets: dict) -> list:
+    """Cek angka tidak wajar pada satu input baru (sebelum disimpan). Hasil: [(kunci, [alasan, ...])].
+    Alasan A: > 5x rata-rata input sebelumnya produk itu (butuh >= 3 riwayat).
+    Alasan B: >= 50% target bulan itu dalam satu input (hanya Rupiah atau target >= 10, agar target kecil tidak berisik)
+    dan, bila ada riwayat, > 2x rata-rata. Produk Persen dilewati (nilainya posisi, bukan tambahan)."""
+    month = month_of(rec.get("date"))
+    out = []
+    for k in INPUT_KEYS:
+        v = num(rec.get(k))
+        if v <= 0 or is_percent(k):
+            continue
+        hist = [num(r.get(k)) for r in records if num(r.get(k)) > 0 and r.get("id") != rec.get("id")]
+        avg = sum(hist) / len(hist) if len(hist) >= 3 else 0.0
+        t = num(targets.get(k))
+        reasons = []
+        if avg and v > 5 * avg:
+            reasons.append(f"{fmt_num(v / avg)}x rata-rata input sebelumnya ({fmt_value(k, avg)})")
+        if t > 0 and v >= 0.5 * t and (is_rupiah(k) or t >= 10) and (not avg or v > 2 * avg):
+            reasons.append(f"{fmt_num(v / t * 100)}% dari target bulan ini ({fmt_value(k, t)}) dalam satu input")
+        if reasons:
+            out.append((k, reasons))
+    return out
+
+
 def status_class(rate: float) -> str:
     if rate >= 100:
         return "green"
