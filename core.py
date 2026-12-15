@@ -976,6 +976,9 @@ def normalize_state(data: dict | None) -> dict:
     valid_ct = {x["id"] for x in categories}
     raw_pc = data.get("productCategory") if isinstance(data.get("productCategory"), dict) else {}
     product_category = {k: v for k, v in raw_pc.items() if k in CARD_KEYS and v in valid_ct}
+    raw_col = data.get("productCol") if isinstance(data.get("productCol"), dict) else {}  # kolom kartu (0,1,2) di papan
+    product_col = {k: int(v) for k, v in raw_col.items()
+                   if k in CARD_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= int(v) <= 5}
     raw_dir = data.get("productDirection") if isinstance(data.get("productDirection"), dict) else {}
     product_direction = {k: v for k, v in raw_dir.items() if k in PRODUCT_POINTS and v in ("up", "down")}
     DIRECTION.clear(); DIRECTION.update(product_direction)
@@ -983,7 +986,7 @@ def normalize_state(data: dict | None) -> dict:
             "customProducts": customs, "productWeights": weights, "productNames": names,
             "removedProducts": removed, "productOrder": order, "productParts": parts, "targetHistory": target_history, "weightHistory": weight_history,
             "nameHistory": name_history, "categories": categories, "productCategory": product_category,
-            "productDirection": product_direction, "lastUpdate": data.get("lastUpdate")}
+            "productCol": product_col, "productDirection": product_direction, "lastUpdate": data.get("lastUpdate")}
 
 
 class JsonStore:
@@ -1058,6 +1061,7 @@ class FirebaseStore:
             "nameHistory": state.get("nameHistory") or None,
             "categories": state.get("categories") or None,
             "productCategory": state.get("productCategory") or None,
+            "productCol": state.get("productCol") or None,
             "productDirection": state.get("productDirection") or None,
             "lastUpdate": int(time.time() * 1000),
         }

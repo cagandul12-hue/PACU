@@ -1943,24 +1943,32 @@ with tab_sum:
         if not isinstance(lay, list):
             return False
         cat_ids = {ct["id"] for ct in state.get("categories") or []}
-        flat, new_cat = [], {}
+        flat, new_cat, new_col = [], {}, {}
         for g in lay:
             gid = str((g or {}).get("id") or "")
             if gid and gid not in cat_ids:
                 return False
+            cols = (g or {}).get("cols") if isinstance((g or {}).get("cols"), dict) else {}
             for k in (g or {}).get("keys") or []:
                 flat.append(k)
                 new_cat[k] = gid
+                c = cols.get(k)
+                if isinstance(c, (int, float)) and not isinstance(c, bool) and 0 <= int(c) <= 5:
+                    new_col[k] = int(c)
         if len(flat) != len(set(flat)) or set(flat) != visible:  # harus persis kartu yang sedang tampil
             return False
         old_pc = dict(state.get("productCategory") or {})
+        old_col = dict(state.get("productCol") or {})
         pc = {k: v for k, v in old_pc.items() if k not in visible}
         pc.update({k: v for k, v in new_cat.items() if v})  # '' = tanpa kategori
+        pcol = {k: v for k, v in old_col.items() if k not in visible}
+        pcol.update(new_col)
         rest = [k for k in state["productOrder"] if k not in visible]
-        if flat == [k for k in state["productOrder"] if k in visible] and pc == old_pc:
+        if flat == [k for k in state["productOrder"] if k in visible] and pc == old_pc and pcol == old_col:
             return False
         state["productOrder"] = flat + rest
         state["productCategory"] = pc
+        state["productCol"] = pcol
         commit(state)
         return True
 
@@ -2013,7 +2021,8 @@ with tab_sum:
         try:
             ret = cards_component.sortable_board(
                 [{"id": (cat["id"] if cat else ""), "head": group_head(cat, gk) if cat else None,
-                  "empty": "Seret produk ke sini", "cards": [{"key": k, "html": product_card(k), "span": card_span(k)} for k in gk]}
+                  "empty": "Seret produk ke sini", "cards": [{"key": k, "html": product_card(k), "span": card_span(k),
+                            "col": (state.get("productCol") or {}).get(k)} for k in gk]}
                  for cat, gk in groups],
                 CSS + theme_css, key=board_key, draggable=not only_low)
             if apply_board_drop(ret, board_key, visible):
@@ -2026,6 +2035,7 @@ with tab_sum:
                    "kategori lain (tersimpan untuk semua perangkat).")
         if h2.button("↺ Reset urutan", key="reset_order"):
             state["productOrder"] = list(core.CARD_KEYS)
+            state["productCol"] = {}
             commit(state)
             st.rerun()
 
@@ -2353,7 +2363,7 @@ with tab_exp:
     layanan dengan disk sementara. Ekspor Firebase dari dashboard lama (node <b>raceDashboard</b>) juga bisa
     diunggah di sini. <b>Mengimpor akan menimpa semua data saat ini.</b></div>""")
     st.download_button("⬇️ Download backup JSON",
-                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory", "productDirection")},
+                       data=json.dumps({k_: state[k_] for k_ in ("employees", "records", "productTargets", "targetHistory", "weightHistory", "nameHistory", "customProducts", "productParts", "productWeights", "productNames", "removedProducts", "productOrder", "categories", "productCategory", "productCol", "productDirection")},
                                        ensure_ascii=False, indent=2),
                        file_name=f"{FILE_PREFIX}-backup-{today.isoformat()}.json", mime="application/json")
     if can_edit:

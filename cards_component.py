@@ -23,18 +23,22 @@ _HTML = r"""<!doctype html>
 <style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 #probe{position:absolute;width:0;height:0;visibility:hidden;background:var(--card,#fff)}
-/* Susunan "masonry": tinggi kartu = isinya (tanpa ruang kosong). Baris grid 4px; tiap kartu menempati
-   sejumlah baris sesuai tingginya (dihitung oleh layout() di bawah). */
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:4px;column-gap:16px;row-gap:0;
-padding:12px 3px 0;grid-auto-flow:row!important;align-items:start!important;min-height:30px}
-@media (max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
-.grid>.item{height:auto!important;padding-bottom:16px;box-sizing:border-box}
-.grid>.item>.ptc{height:auto!important}
-/* kategori kosong = area lepas kartu */
-.grid:empty{display:block;margin:12px 3px 16px;padding:0;min-height:64px;border:2px dashed var(--bd,#cbd5e1);
-border-radius:16px;text-align:center;color:var(--gray,#64748b);font:600 13px/64px system-ui,sans-serif}
-.grid:empty:after{content:attr(data-empty)}
+/* Susunan kolom: tiap kategori punya 3/2/1 kolom (sesuai lebar layar). Kartu bisa diletakkan di kolom mana pun,
+   termasuk di bawah kartu lain. Kartu paling bawah di tiap kolom otomatis memanjang sampai dasarnya sama. */
+.cols{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));column-gap:16px;padding:12px 3px 0;
+align-items:stretch!important;grid-auto-flow:row!important}
+.col{display:flex!important;flex-direction:column;min-width:0;min-height:72px;height:auto!important;box-sizing:border-box;
+border:2px dashed transparent;border-radius:16px;align-items:stretch!important}
+.col>.item{display:flex;flex-direction:column;flex:0 0 auto;height:auto!important;padding-bottom:16px;box-sizing:border-box}
+.col>.item:last-child{flex:1 1 auto}
+.col>.item>.ptc{height:auto!important;flex:1 1 auto;align-self:stretch!important}
+.col:has(>.item){border:0;min-height:0}
+/* kolom kosong: tampak hanya saat menyeret kartu, sebagai area lepas */
+.dragging .col:empty{border-color:var(--bd,#cbd5e1);margin-bottom:16px;background:rgba(127,127,127,.06)}
+.group.noc .col:empty{border-color:var(--bd,#cbd5e1);margin-bottom:16px}
+.group.noc .col:first-child:empty:after{content:attr(data-empty);display:block;text-align:center;color:var(--gray,#64748b);
+font:600 13px/64px system-ui,sans-serif}
+.group.closed .cols{display:none}
 .group{margin-bottom:6px}
 .ghead{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;-webkit-user-select:none;
 padding:11px 16px;border:1px solid var(--bd,#e2e8f0);border-radius:14px;background:var(--card,#fff);
@@ -42,7 +46,6 @@ color:var(--head,#0f172a);font:700 14px system-ui,sans-serif;margin:6px 3px 0}
 .ghead:hover{background:var(--soft,#f1f5f9)}
 .ghead .chev{display:inline-block;transition:transform .15s;color:var(--gray,#64748b);font-size:11px}
 .group.closed .ghead .chev{transform:rotate(-90deg)}
-.group.closed .grid{display:none}
 .ghead .gmeta{margin-left:auto;color:var(--gray,#64748b);font-weight:600;font-size:12.5px}
 .group.over .ghead{border-color:var(--blue,#2563eb)}
 .item{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
@@ -73,7 +76,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
 <script>
 (function () {
   var board = document.getElementById('board'), cssEl = document.getElementById('appcss');
-  var lastSig = '', lastCss = null, sortables = [], closed = {}, layoutSig = '';
+  var lastSig = '', lastCss = null, lastArgs = null, sortables = [], closed = {}, layoutSig = '', curN = 0;
   function send(type, data) {
     window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), '*');
   }
@@ -84,24 +87,15 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     document.documentElement.style.colorScheme = lum < 0.5 ? 'dark' : 'light';
   }
   function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
-  var ROW = 4, cardObs = window.ResizeObserver ? new ResizeObserver(function () { layout(); }) : null;
-  function grids() { return [].slice.call(board.querySelectorAll('.grid')); }
-  function layout() {  // tiap kartu menempati baris sebanyak tingginya sendiri -> tidak ada kotak kosong
-    grids().forEach(function (g) {
-      [].forEach.call(g.children, function (it) {
-        var card = it.firstElementChild;
-        if (!card) return;
-        var span = Math.max(1, Math.ceil((card.getBoundingClientRect().height + 16) / ROW));
-        if (it.style.gridRowEnd !== 'span ' + span) { it.style.gridRow = 'auto'; it.style.gridRowEnd = 'span ' + span; }
-      });
-    });
-    setHeight();
-  }
-  function snapshot() {  // [{id, keys}] sesuai isi layar saat ini
+  function colCount() { var w = board.clientWidth || window.innerWidth; return w > 900 ? 3 : (w > 640 ? 2 : 1); }
+  function colsOf(grp) { return [].slice.call(grp.querySelectorAll('.col')); }
+  function snapshot() {  // [{id, keys, cols:{key:kolom}}] sesuai isi layar saat ini (kolom 0 dulu, lalu 1, dst.)
     return [].map.call(board.querySelectorAll('.group'), function (grp) {
-      var g = grp.querySelector('.grid');
-      return {id: grp.getAttribute('data-gid'),
-              keys: [].map.call(g.children, function (el) { return el.getAttribute('data-key'); })};
+      var keys = [], cmap = {};
+      colsOf(grp).forEach(function (c, ci) {
+        [].forEach.call(c.children, function (el) { var k = el.getAttribute('data-key'); keys.push(k); cmap[k] = ci; });
+      });
+      return {id: grp.getAttribute('data-gid'), keys: keys, cols: cmap};
     });
   }
   /* geser otomatis halaman induk saat kartu diseret ke tepi layar (iframe ini setinggi seluruh isinya) */
@@ -131,47 +125,65 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     } catch (e) {}
     raf = requestAnimationFrame(tick);
   }
-  function onStart() { dragging = true; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); }
+  function onStart() { dragging = true; board.classList.add('dragging'); cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); }
   function onEnd() {
-    dragging = false; cancelAnimationFrame(raf);
+    dragging = false; board.classList.remove('dragging'); cancelAnimationFrame(raf);
     var snap = snapshot(), sig = JSON.stringify(snap);
-    if (sig === layoutSig) { setTimeout(layout, 50); return; }  // tidak berubah
-    layoutSig = sig; lastSig = '';  // isi layar sudah sesuai; render berikutnya dari Python tidak perlu menggambar ulang
+    if (sig === layoutSig) { setTimeout(setHeight, 50); return; }  // tidak berubah
+    layoutSig = sig; lastSig = '';
     send('streamlit:setComponentValue', {value: {layout: snap, n: Date.now()}, dataType: 'json'});
-    setTimeout(layout, 50);
+    setTimeout(setHeight, 50);
   }
   function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function build(args) {
-    var groups = args.groups || [];
+    var groups = args.groups || [], N = curN = colCount();
     board.className = args.draggable === false ? 'locked' : '';
     board.innerHTML = groups.map(function (g) {
       var head = g.head ? '<div class="ghead" role="button" tabindex="0"><span class="chev">▼</span>' + g.head + '</div>' : '';
-      var cards = (g.cards || []).map(function (c) {
-        return '<div class="item" data-key="' + esc(c.key) + '">' + c.html + '</div>';
-      }).join('');
-      return '<div class="group' + (closed[g.id] ? ' closed' : '') + '" data-gid="' + esc(g.id) + '">' + head +
-             '<div class="grid" data-empty="' + esc(g.empty || 'Seret produk ke sini') + '">' + cards + '</div></div>';
+      var cols = '';
+      for (var i = 0; i < N; i++) cols += '<div class="col" data-empty="' + esc(g.empty || 'Seret produk ke sini') + '"></div>';
+      return '<div class="group' + ((g.cards || []).length ? '' : ' noc') + '" data-gid="' + esc(g.id) + '">' + head +
+             '<div class="cols" style="--n:' + N + '">' + cols + '</div></div>';
     }).join('');
+    // isi kartu: yang sudah punya kolom ditaruh di kolomnya; yang belum, ke kolom terpendek (seperti susunan lama)
+    [].forEach.call(board.querySelectorAll('.group'), function (grp, gi) {
+      var cols = colsOf(grp);
+      (groups[gi].cards || []).forEach(function (c) {
+        var tgt;
+        if (typeof c.col === 'number') tgt = cols[c.col % N];
+        else {
+          tgt = cols[0];
+          cols.forEach(function (x) { if (x.offsetHeight < tgt.offsetHeight) tgt = x; });
+        }
+        var el = document.createElement('div');
+        el.className = 'item'; el.setAttribute('data-key', c.key); el.innerHTML = c.html;
+        tgt.appendChild(el);
+      });
+      if (closed[groups[gi].id]) grp.classList.add('closed');
+    });
     sortables.forEach(function (s) { try { s.destroy(); } catch (e) {} });
     sortables = [];
     if (args.draggable !== false) {
-      grids().forEach(function (g) {
-        sortables.push(Sortable.create(g, {
-          group: 'pacu-cards', animation: 200, delay: 230, delayOnTouchOnly: true, touchStartThreshold: 6,
-          filter: '.tool-btn, .prow summary', preventOnFilter: false, emptyInsertThreshold: 24,
+      [].forEach.call(board.querySelectorAll('.col'), function (col) {
+        sortables.push(Sortable.create(col, {
+          group: 'pacu-cards', direction: 'vertical', animation: 180, easing: 'cubic-bezier(.2,.8,.2,1)',
+          delay: 200, delayOnTouchOnly: true, touchStartThreshold: 6,
+          forceFallback: true, fallbackOnBody: true, fallbackTolerance: 3,
+          swapThreshold: 0.6, invertSwap: false, emptyInsertThreshold: 48,
+          filter: '.tool-btn, .prow summary', preventOnFilter: false,
           ghostClass: 'sortable-ghost', chosenClass: 'sortable-chosen', dragClass: 'sortable-drag',
           onStart: onStart, onEnd: onEnd
         }));
       });
     }
-    if (cardObs) { cardObs.disconnect(); [].forEach.call(board.querySelectorAll('.item'), function (it) { if (it.firstElementChild) cardObs.observe(it.firstElementChild); }); }
     layoutSig = JSON.stringify(snapshot());
   }
   function render(args) {
+    lastArgs = args;
     if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; syncScheme(); }
-    var sig = JSON.stringify([args.groups, args.draggable]);
+    var sig = JSON.stringify([args.groups, args.draggable, colCount()]);
     if (sig !== lastSig) { build(args); lastSig = sig; }
-    layout(); setTimeout(layout, 60); setTimeout(layout, 400);  // ulang setelah font termuat
+    setHeight(); setTimeout(setHeight, 60); setTimeout(setHeight, 400);  // ulang setelah font termuat
   }
   board.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('.tool-btn') : null;
@@ -189,15 +201,30 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
       var grp = head.parentNode, id = grp.getAttribute('data-gid');
       closed[id] = !closed[id];
       grp.classList.toggle('closed', !!closed[id]);
-      layout();
+      setHeight();
     }
   });
   window.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'streamlit:render') render(e.data.args || {});
   });
   if (window.ResizeObserver) new ResizeObserver(setHeight).observe(board);
-  window.addEventListener('resize', layout);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
+  window.addEventListener('resize', function () {  // jumlah kolom berubah (lebar layar): susun ulang
+    if (lastArgs && colCount() !== curN && !dragging) { var snap = snapshot(); lastArgs = withLive(lastArgs, snap); build(lastArgs); lastSig = ''; }
+    setHeight();
+  });
+  function withLive(args, snap) {  // pakai posisi kartu yang sedang tampil, bukan data lama dari Python
+    var pos = {};
+    snap.forEach(function (g) { g.keys.forEach(function (k) { pos[k] = g.cols[k]; }); });
+    var copy = Object.assign({}, args);
+    copy.groups = (args.groups || []).map(function (g, gi) {
+      var order = snap[gi] ? snap[gi].keys : [];
+      var byKey = {}; (g.cards || []).forEach(function (c) { byKey[c.key] = c; });
+      return Object.assign({}, g, {cards: order.map(function (k) { return Object.assign({}, byKey[k], {col: pos[k]}); })
+        .filter(function (c) { return c.key; })});
+    });
+    return copy;
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(setHeight);
   send('streamlit:componentReady', {apiVersion: 1});
   setHeight();
 })();
@@ -221,7 +248,7 @@ def sortable_board(groups: list[dict], css: str, key: str, draggable: bool = Tru
     """groups = [{"id": "ct_x" | "", "head": "<html judul>" | None, "empty": "teks area kosong",
                   "cards": [{"key": "livin", "html": "<div class='ptc'>…</div>"}, …]}, …].
     Kartu bisa diurutkan di dalam kelompok dan dipindah antar kelompok. Mengembalikan, sesuai aksi terakhir:
-    {"layout": [{"id", "keys": [...]}, …], "n": …} (kartu digeser/dipindah) atau
+    {"layout": [{"id", "keys": [...], "cols": {key: kolom}}, …], "n": …} (kartu digeser/dipindah) atau
     {"action": "edit"|"delete", "key": …, "n": …} (tombol pada kartu diklik). Belum ada aksi: None.
     draggable=False: kartu tidak bisa digeser (mis. saat filter aktif) tetapi tombol edit/hapus tetap jalan."""
     return _component()(groups=groups, css=css, draggable=draggable, key=key, default=None)
