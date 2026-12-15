@@ -31,9 +31,9 @@ align-items:stretch!important;grid-auto-flow:row!important}
 border:2px dashed transparent;border-radius:16px;align-items:stretch!important}
 .col>.item{display:flex;flex-direction:column;flex:0 0 auto;height:auto!important;padding-bottom:16px;box-sizing:border-box}
 /* hanya kartu bersub-baris (mis. Livin' Mandiri) yang memanjang mengisi dasar kolom; kartu tunggal tetap normal */
-.col>.item.multi:last-child{flex:1 1 auto}
+.col>.item.multi:last-child{flex:0 0 auto}
 .col>.item>.ptc{height:auto!important;flex:0 0 auto;align-self:stretch!important}
-.col>.item.multi:last-child>.ptc{flex:1 1 auto}
+.col>.item.multi>.ptc{flex:1 1 auto}
 .col:has(>.item){border:0;min-height:0}
 /* kolom kosong: tampak hanya saat menyeret kartu, sebagai area lepas */
 .dragging .col:empty{border-color:var(--bd,#cbd5e1);margin-bottom:16px;background:rgba(127,127,127,.06)}
@@ -88,7 +88,31 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     var lum = (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255;
     document.documentElement.style.colorScheme = lum < 0.5 ? 'dark' : 'light';
   }
-  function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
+  /* kartu bersub-baris paling bawah di sebuah kolom memanjang hanya sampai dasar kartu tetangga terdekat yang
+     dasarnya sudah melewati dasar kartu itu sendiri (bukan sampai kolom tertinggi) */
+  function alignMulti() {
+    [].forEach.call(board.querySelectorAll('.group:not(.closed)'), function (grp) {
+      var cols = colsOf(grp), multis = [];
+      cols.forEach(function (c) {
+        var last = c.lastElementChild;
+        if (last && last.classList.contains('multi')) { last.style.minHeight = ''; multis.push(last); }
+      });
+      multis.forEach(function (m) {
+        var r = m.getBoundingClientRect(), best = null;
+        cols.forEach(function (c) {
+          if (c === m.parentNode) return;
+          [].forEach.call(c.children, function (it) {
+            if (it.classList.contains('sortable-ghost')) return;
+            var b = it.getBoundingClientRect().bottom;
+            if (b > r.bottom + 2 && (best === null || b < best)) best = b;
+          });
+        });
+        if (best !== null) m.style.minHeight = Math.ceil(best - r.top) + 'px';
+      });
+    });
+  }
+  function setHeight() {
+    alignMulti(); send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
   function colCount() { var w = board.clientWidth || window.innerWidth; return w > 900 ? 3 : (w > 640 ? 2 : 1); }
   function contentH(col) { var h = 0; [].forEach.call(col.children, function (e) { h += e.offsetHeight; }); return h; }
   function colsOf(grp) { return [].slice.call(grp.querySelectorAll('.col')); }
