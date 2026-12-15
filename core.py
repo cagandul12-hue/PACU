@@ -654,6 +654,40 @@ def employee_progress(employees, records, name: str, months: int = 1) -> dict | 
     return None
 
 
+def workdays_since(last: date, today: date) -> int:
+    """Jumlah hari kerja (Senin-Jumat) setelah `last` sampai `today` (inklusif today). Jumat -> Senin = 1."""
+    n, d = 0, last
+    while d < today:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n += 1
+    return n
+
+
+def inactive_employees(employees, records, today: date | None = None, min_days: int = 3) -> list:
+    """Karyawan yang belum punya input >= min_days hari kerja. Hasil terurut terlama dulu:
+    [{"name", "group", "last": date | None, "days": int | None}]; days None = belum pernah input.
+    Memakai seluruh riwayat input (bukan hanya periode yang sedang ditampilkan)."""
+    today = today or today_local()
+    last: dict = {}
+    for r in records:
+        nm, d = r.get("employeeName"), str(r.get("date") or "")
+        if nm and d and (nm not in last or d > last[nm]):
+            last[nm] = d
+    out = []
+    for e in employees:
+        ld = last.get(e["name"])
+        try:
+            ldd = date.fromisoformat(ld) if ld else None
+        except ValueError:
+            ldd = None
+        days = workdays_since(ldd, today) if ldd else None
+        if ldd is None or days >= min_days:
+            out.append({"name": e["name"], "group": e.get("group", ""), "last": ldd, "days": days})
+    out.sort(key=lambda x: (x["days"] is not None, -(x["days"] or 0), x["name"].lower()))
+    return out
+
+
 def kpis(employees, records, months: int = 1) -> dict:
     rows = aggregate_by_employee(employees, records, False, months)
     total_point = sum(point_of(r) for r in records)

@@ -328,6 +328,11 @@ box-shadow:0 10px 24px rgba(15,23,42,.06);position:relative;overflow:hidden;tran
 .ptc .main{color:var(--head);font-weight:900;font-size:32px;margin:8px 0 2px;letter-spacing:-.6px}
 .ptc .main span{font-size:16px;color:var(--gray);font-weight:700}
 .ptc .hint{color:var(--gray);font-size:12px;margin-bottom:14px}
+/* kartu tanpa bagian: ringkas. Pil status di pojok kanan atas, angka + keterangan sebaris, bar tipis */
+.ptc .hr{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.ptc .sub>.main{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin:10px 0 8px}
+.ptc .sub>.main .hint{font-style:normal;margin:0 0 0 auto;text-align:right;font-weight:600}
+.ptc .sub>.bar{height:7px}
 /* susunan kartu: kartu dengan N bagian menempati N baris; kartu tanpa bagian mengisi satu baris.
    Hasilnya kartu 2 bagian setinggi 2 kartu biasa yang ditumpuk, dan celah di antara kartu = jarak grid biasa. */
 .cards3,*:has(> .ptc),*:has(> * > .ptc),*:has(> * > * > .ptc){align-items:stretch!important;grid-auto-flow:row dense!important}
@@ -746,6 +751,38 @@ def cb_save_record(force_no_emp: bool = False) -> None:
                             "f_remarks": ss.get("f_remarks", "")}}
     _reset_numbers()  # tanggal & karyawan dipertahankan agar input berikutnya cepat
     flash(f"✅ Tersimpan: {emp_label(rec['employeeName'])} · {fmt_num(core.point_of(rec))} poin")
+
+
+def render_inactive_reminder() -> None:
+    """Pengingat: karyawan yang belum input >= N hari kerja (Senin-Jumat), dihitung dari seluruh riwayat input."""
+    if not employees:
+        return
+    n_days = st.session_state.setdefault("inactive_days", 3)
+    late = core.inactive_employees(employees, all_records, today, n_days)
+    title = (f"⏰ {len(late)} karyawan belum input ≥ {n_days} hari kerja" if late
+             else f"✅ Semua karyawan sudah input dalam {n_days} hari kerja terakhir")
+    with st.expander(title, expanded=False):
+        st.selectbox("Batas hari kerja tanpa input", [1, 2, 3, 5, 7], key="inactive_days",
+                     help="Dihitung hari kerja Senin–Jumat dari input terakhir sampai hari ini. "
+                          "Memakai seluruh riwayat input, bukan hanya periode yang tampil.")
+        if not late:
+            st.caption("Tidak ada yang tertinggal. 👍")
+            return
+        rows = ""
+        for x in late:
+            if x["days"] is None:
+                last_txt, late_txt, cls = "Belum pernah input", "–", "red"
+            else:
+                last_txt = short_date(x["last"].isoformat())
+                late_txt = f"{x['days']} hari kerja"
+                cls = "red" if x["days"] >= 5 else "orange"
+            rows += (f'<tr><td><b>{esc(x["name"])}</b></td><td>{esc(x["group"])}</td><td>{esc(last_txt)}</td>'
+                     f'<td><span class="status {cls}">{esc(late_txt)}</span></td></tr>')
+        md('<div class="table-wrap"><table><thead><tr><th>Karyawan</th><th>Group</th><th>Input terakhir</th>'
+           f'<th>Tertinggal</th></tr></thead><tbody>{rows}</tbody></table></div>')
+        names = ", ".join(x["name"] for x in late)
+        st.text_area("Teks pengingat (siap salin ke WhatsApp)", key="inactive_text", height=90,
+                     value=f"Pengingat PACU: mohon segera input harian. Belum input ≥ {n_days} hari kerja: {names}.")
 
 
 def undo_banner() -> None:
@@ -1758,6 +1795,7 @@ with tab_sum:
     nv4.button("Bulan ini", key="nav_now", help="Kembali ke bulan berjalan",
                disabled=(preset in ("Bulan ini", "Per bulan") and n_months == 1 and months[0] == cur_month),
                on_click=cb_goto_month, args=("Bulan ini",))
+    render_inactive_reminder()
     section("Capaian per Group", "Rata-rata achievement karyawan aktif di tiap group")
     cards = ""
     for g in core.group_summary(employees, records, n_months):
@@ -1801,17 +1839,20 @@ with tab_sum:
         w = core.weight_for(pk, view_month)
         return f'<span class="chip" style="margin-left:auto">Bobot {fmt_num(w)}</span>' if w else ""
 
-    def block_html(pk: str) -> str:
-        """Kartu tanpa bagian: angka besar, sisa/selisih, satu pil status, bobot (hanya bila > 0), bar."""
+    def block_html(pk: str) -> tuple:
+        """Kartu tanpa bagian (ringkas): (pil status untuk pojok kanan atas, isi kartu). Isi = angka + keterangan
+        sebaris + bar. Bobot dipindah ke keterangan (hanya bila > 0)."""
         target, real = core.num(targets.get(pk)), totals[pk]
         rate = core.achievement_for(pk, real, target)
         hint = ("Nilai terbaru · " if core.is_percent(pk) else "") + core.gap_text(pk, real, target)
         empty = core.no_data(pk, real)
         pill = ('<span class="status none">Belum diisi</span>' if empty else status_pill(rate, _status_lbl(pk, rate)))
-        return (f"""<div class="sub">
-          <div class="main">{esc(core.fmt_value(pk, real)) if not empty else "–"} <span>/ {esc(_target_txt(pk, target))}</span></div>
-          <div class="hint">{esc(hint)}</div>
-          <div class="meta">{pill}{_weight_chip(pk)}</div>
+        w = core.weight_for(pk, view_month)
+        if w:
+            hint += f" · bobot {fmt_num(w)}"
+        return pill, (f"""<div class="sub">
+          <div class="main">{esc(core.fmt_value(pk, real)) if not empty else "–"} <span>/ {esc(_target_txt(pk, target))}</span>
+            <em class="hint">{esc(hint)}</em></div>
           {bar(0 if empty else rate)}</div>""")
 
     def part_row(pk: str) -> str:
@@ -1849,8 +1890,9 @@ with tab_sum:
             if legacy:  # data yang tercatat sebelum produk dipecah
                 body += (f'<div class="legacy">Data sebelum dipecah: {esc(core.fmt_value(key, legacy))} '
                          '(tetap dihitung di poin karyawan)</div>')
+            head_pill = ""
         else:
-            body = block_html(key)
+            head_pill, body = block_html(key)
         summ = core.card_summary(key, totals, targets)
         rate = summ["rate"]
         total_line = ""
@@ -1866,7 +1908,7 @@ with tab_sum:
                                f'<b>{esc(core.name_at(low[0], view_month))} {fmt_pct(low[1])}</b></div>')
         return f"""
         <div class="ptc {core.status_class(rate)} span-{card_span(key)}">
-          <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div>{TOOLS_HTML if tools else ""}</div>
+          <div class="row"><div class="label">{esc(core.name_at(key, view_month).upper())}</div><div class="hr">{head_pill}{TOOLS_HTML if tools else ""}</div></div>
           {total_line}
           {body}
         </div>"""
