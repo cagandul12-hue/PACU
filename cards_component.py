@@ -30,8 +30,10 @@ align-items:stretch!important;grid-auto-flow:row!important}
 .col{display:flex!important;flex-direction:column;min-width:0;min-height:72px;height:auto!important;box-sizing:border-box;
 border:2px dashed transparent;border-radius:16px;align-items:stretch!important}
 .col>.item{display:flex;flex-direction:column;flex:0 0 auto;height:auto!important;padding-bottom:16px;box-sizing:border-box}
-.col>.item:last-child{flex:1 1 auto}
-.col>.item>.ptc{height:auto!important;flex:1 1 auto;align-self:stretch!important}
+/* hanya kartu bersub-baris (mis. Livin' Mandiri) yang memanjang mengisi dasar kolom; kartu tunggal tetap normal */
+.col>.item.multi:last-child{flex:1 1 auto}
+.col>.item>.ptc{height:auto!important;flex:0 0 auto;align-self:stretch!important}
+.col>.item.multi:last-child>.ptc{flex:1 1 auto}
 .col:has(>.item){border:0;min-height:0}
 /* kolom kosong: tampak hanya saat menyeret kartu, sebagai area lepas */
 .dragging .col:empty{border-color:var(--bd,#cbd5e1);margin-bottom:16px;background:rgba(127,127,127,.06)}
@@ -88,6 +90,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
   }
   function setHeight() { send('streamlit:setFrameHeight', {height: Math.ceil(document.body.scrollHeight)}); }
   function colCount() { var w = board.clientWidth || window.innerWidth; return w > 900 ? 3 : (w > 640 ? 2 : 1); }
+  function contentH(col) { var h = 0; [].forEach.call(col.children, function (e) { h += e.offsetHeight; }); return h; }
   function colsOf(grp) { return [].slice.call(grp.querySelectorAll('.col')); }
   function snapshot() {  // [{id, keys, cols:{key:kolom}}] sesuai isi layar saat ini (kolom 0 dulu, lalu 1, dst.)
     return [].map.call(board.querySelectorAll('.group'), function (grp) {
@@ -152,11 +155,12 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
         var tgt;
         if (typeof c.col === 'number') tgt = cols[c.col % N];
         else {
-          tgt = cols[0];
-          cols.forEach(function (x) { if (x.offsetHeight < tgt.offsetHeight) tgt = x; });
+          tgt = cols[0];  // tinggi isi kolom = jumlah tinggi kartunya (tinggi kolom itu sendiri sama semua karena grid)
+          cols.forEach(function (x) { if (contentH(x) < contentH(tgt)) tgt = x; });
         }
         var el = document.createElement('div');
         el.className = 'item'; el.setAttribute('data-key', c.key); el.innerHTML = c.html;
+        if (el.querySelector('.prows')) el.classList.add('multi');
         tgt.appendChild(el);
       });
       if (closed[groups[gi].id]) grp.classList.add('closed');
