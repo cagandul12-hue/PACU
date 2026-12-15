@@ -132,13 +132,21 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
   function onEnd() {
     dragging = false; board.classList.remove('dragging'); cancelAnimationFrame(raf);
     var snap = snapshot(), sig = JSON.stringify(snap);
+    clearGhosts();
+    if (pendingArgs) { var pa = pendingArgs; pendingArgs = null; setTimeout(function () { render(pa); }, 0); }
     if (sig === layoutSig) { setTimeout(setHeight, 50); return; }  // tidak berubah
-    layoutSig = sig; lastSig = '';
+    layoutSig = sig;
     send('streamlit:setComponentValue', {value: {layout: snap, n: Date.now()}, dataType: 'json'});
     setTimeout(setHeight, 50);
   }
   function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+  function clearGhosts() {
+    [].forEach.call(document.querySelectorAll('.sortable-fallback,.sortable-drag'), function (g) {
+      if (!g.classList.contains('item') || g.classList.contains('sortable-fallback')) { if (g.parentNode) g.parentNode.removeChild(g); }
+    });
+  }
   function build(args) {
+    clearGhosts();
     var groups = args.groups || [], N = curN = colCount();
     board.className = args.draggable === false ? 'locked' : '';
     board.innerHTML = groups.map(function (g) {
@@ -172,7 +180,7 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
         sortables.push(Sortable.create(col, {
           group: 'pacu-cards', direction: 'vertical', animation: 180, easing: 'cubic-bezier(.2,.8,.2,1)',
           delay: 200, delayOnTouchOnly: true, touchStartThreshold: 6,
-          forceFallback: true, fallbackOnBody: true, fallbackTolerance: 3,
+          forceFallback: false, fallbackTolerance: 3,
           swapThreshold: 0.6, invertSwap: false, emptyInsertThreshold: 48,
           filter: '.tool-btn, .prow summary', preventOnFilter: false,
           ghostClass: 'sortable-ghost', chosenClass: 'sortable-chosen', dragClass: 'sortable-drag',
@@ -182,7 +190,9 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     }
     layoutSig = JSON.stringify(snapshot());
   }
+  var pendingArgs = null;
   function render(args) {
+    if (dragging) { pendingArgs = args; return; }  // jangan gambar ulang papan saat kartu sedang diseret
     lastArgs = args;
     if (args.css !== lastCss) { cssEl.innerHTML = args.css || ''; lastCss = args.css; syncScheme(); }
     var sig = JSON.stringify([args.groups, args.draggable, colCount()]);
