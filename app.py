@@ -389,7 +389,6 @@ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ptc .prow .status{padding:2px 9px;font-size:11.5px}
 .ptc .prow .bar{grid-column:1/-1;height:6px;margin:4px 0 0}
 .ptc .prow .pd{padding:0 12px 10px 26px;color:var(--gray);font-size:12px;line-height:1.5}
-.ptc .legacy{margin-top:14px;padding:8px 12px;border-radius:12px;background:var(--soft);border:1px dashed var(--bd);color:var(--gray);font-size:11.5px;line-height:1.45}
 .meta{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;align-items:center}
 
 /* podium */
@@ -1886,10 +1885,6 @@ with tab_sum:
         pkeys = core.PARTS.get(key)
         if pkeys:
             body = '<div class="prows">' + "".join(part_row(pk) for pk in pkeys) + "</div>"
-            legacy = core.num(totals.get(key))
-            if legacy:  # data yang tercatat sebelum produk dipecah
-                body += (f'<div class="legacy">Data sebelum dipecah: {esc(core.fmt_value(key, legacy))} '
-                         '(tetap dihitung di poin karyawan)</div>')
             head_pill = ""
         else:
             head_pill, body = block_html(key)
@@ -1926,8 +1921,8 @@ with tab_sum:
                 return True
         return False
 
-    def apply_card_drop(ev, keyset: set, comp_key: str) -> bool:
-        """Tangani aksi dari kartu. True = urutan berubah & tersimpan (perlu render ulang)."""
+    def apply_board_drop(ev, comp_key: str, visible: set) -> bool:
+        """Tangani aksi dari papan kartu. True = urutan/kategori berubah & tersimpan (perlu render ulang)."""
         if not can_edit:  # terkunci: abaikan edit/hapus/geser kartu
             return False
         dkey = f"_drop_n_{comp_key}"
@@ -1944,34 +1939,35 @@ with tab_sum:
             else:
                 delete_product_dialog(pkey)
             return False
-        new = [k for k in (ev.get("order") or []) if k in keyset]
-        cur = [k for k in state["productOrder"] if k in keyset]
-        if len(new) != len(keyset) or set(new) != keyset or new == cur:
+        lay = ev.get("layout")
+        if not isinstance(lay, list):
             return False
-        it = iter(new)  # urutan baru hanya mengisi posisi kartu kelompok ini; kelompok lain tidak berubah
-        state["productOrder"] = [next(it) if k in keyset else k for k in state["productOrder"]]
+        cat_ids = {ct["id"] for ct in state.get("categories") or []}
+        flat, new_cat = [], {}
+        for g in lay:
+            gid = str((g or {}).get("id") or "")
+            if gid and gid not in cat_ids:
+                return False
+            for k in (g or {}).get("keys") or []:
+                flat.append(k)
+                new_cat[k] = gid
+        if len(flat) != len(set(flat)) or set(flat) != visible:  # harus persis kartu yang sedang tampil
+            return False
+        old_pc = dict(state.get("productCategory") or {})
+        pc = {k: v for k, v in old_pc.items() if k not in visible}
+        pc.update({k: v for k, v in new_cat.items() if v})  # '' = tanpa kategori
+        rest = [k for k in state["productOrder"] if k not in visible]
+        if flat == [k for k in state["productOrder"] if k in visible] and pc == old_pc:
+            return False
+        state["productOrder"] = flat + rest
+        state["productCategory"] = pc
         commit(state)
         return True
 
-    def render_cards(keyset: set, comp_key: str) -> None:
-        if not can_edit:  # terkunci: kartu biasa tanpa tombol edit/hapus dan tanpa geser urutan
-            md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in state["productOrder"] if k in keyset)}</div>')
-            return
-        apply_card_drop(ss.get(comp_key), keyset, comp_key)
-        order = [k for k in state["productOrder"] if k in keyset]
-        try:
-            ret = cards_component.sortable_cards([{"key": k, "html": product_card(k), "span": card_span(k)}
-                                                  for k in order],
-                                                 CSS + theme_css, key=comp_key)
-            if apply_card_drop(ret, keyset, comp_key):
-                st.rerun()
-        except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
-            md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in order)}</div>')
-
     from contextlib import nullcontext
-    groups = core.group_cards(state)
     only_low = st.toggle("🎯 Tampilkan yang perlu didorong saja (di bawah 80% / lewat batas)", key="only_low",
                          help="Sembunyikan produk yang sudah aman, supaya saat rapat langsung terlihat yang perlu dikejar.")
+    groups = core.group_cards(state, include_empty=can_edit and not only_low)
     if only_low:
         n_all = sum(len(g) for _, g in groups)
         groups = [(cat, [k for k in g if needs_push(k)]) for cat, g in groups]
@@ -1980,21 +1976,54 @@ with tab_sum:
         if not n_low:
             st.success("Semua produk sudah di atas 80% dan tidak ada yang lewat batas 👍")
         else:
-            st.caption(f"Menampilkan {n_low} dari {n_all} produk yang perlu didorong.")
-    for cat, gkeys in groups:
-        if cat is None:  # belum ada kategori: tampilan satu kelompok seperti biasa
-            render_cards(set(gkeys), "cards_sortable_low" if only_low else "cards_sortable")
-            continue
+            st.caption(f"Menampilkan {n_low} dari {n_all} produk yang perlu didorong. "
+                       "Matikan filter untuk mengatur urutan/kategori kartu.")
+
+    def group_head(cat, gkeys: list) -> str:
+        """Judul kategori (HTML) untuk papan kartu: titik status, nama, rata-rata, jumlah tercapai."""
+        if not gkeys:
+            return f"<b>{esc(cat['name'])}</b><span class='gmeta'>kosong</span>"
         rates = [card_rate(k) for k in gkeys]
         avg = sum(min(r, 100) for r in rates) / len(rates)  # tiap produk dihitung maksimal 100%
         dot = {"green": "🟢", "orange": "🟠", "red": "🔴"}.get(core.status_class(avg), "⚪")
-        nm = str(cat["name"]).replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
-        label = f"{dot} **{nm}** · {fmt_pct(avg)} · {sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai"
-        with st.expander(label, expanded=True):
-            render_cards(set(gkeys), f"cards_sortable_{cat['id'] or 'none'}" + ("_low" if only_low else ""))
+        return (f"<span>{dot}</span><b>{esc(cat['name'])}</b><span class='gmeta'>{fmt_pct(avg)} · "
+                f"{sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai</span>")
+
+    def render_static(tools: bool) -> None:
+        """Tanpa geser (terkunci / komponen gagal): kartu biasa per kategori."""
+        for cat, gkeys in groups:
+            if cat is None:
+                md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in gkeys)}</div>')
+                continue
+            rates = [card_rate(k) for k in gkeys]
+            avg = sum(min(r, 100) for r in rates) / len(rates) if rates else 0.0
+            dot = {"green": "🟢", "orange": "🟠", "red": "🔴"}.get(core.status_class(avg), "⚪")
+            nm = str(cat["name"]).replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
+            label = f"{dot} **{nm}** · {fmt_pct(avg)} · {sum(1 for r in rates if r >= 100)}/{len(gkeys)} tercapai"
+            with st.expander(label, expanded=True):
+                md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in gkeys)}</div>')
+
+    if not can_edit:
+        render_static(False)
+    else:
+        board_key = "cards_board" + ("_low" if only_low else "")
+        visible = {k for _, g in groups for k in g}
+        if apply_board_drop(ss.get(board_key), board_key, visible):
+            st.rerun()  # urutan/kategori baru tersimpan: gambar ulang dari data terbaru
+        try:
+            ret = cards_component.sortable_board(
+                [{"id": (cat["id"] if cat else ""), "head": group_head(cat, gk) if cat else None,
+                  "empty": "Seret produk ke sini", "cards": [{"key": k, "html": product_card(k), "span": card_span(k)} for k in gk]}
+                 for cat, gk in groups],
+                CSS + theme_css, key=board_key, draggable=not only_low)
+            if apply_board_drop(ret, board_key, visible):
+                st.rerun()
+        except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
+            render_static(False)
     if can_edit:
         h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
-        h1.caption("💡 Tekan-tahan lalu geser kartu untuk mengubah urutan (tersimpan untuk semua perangkat).")
+        h1.caption("💡 Tekan-tahan lalu geser kartu: urutkan bebas, taruh di bawah produk lain, atau pindahkan ke "
+                   "kategori lain (tersimpan untuk semua perangkat).")
         if h2.button("↺ Reset urutan", key="reset_order"):
             state["productOrder"] = list(core.CARD_KEYS)
             commit(state)

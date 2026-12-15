@@ -105,10 +105,11 @@ def apply_catalog(custom_products, weight_overrides=None, name_overrides=None, r
     INPUT_KEYS[:] = [pk for k in CARD_KEYS for pk in (PARTS.get(k) or [k])]
 
 
-def group_cards(state: dict) -> list:
+def group_cards(state: dict, include_empty: bool = False) -> list:
     """Kelompokkan kartu produk per kategori sesuai urutan kartu. Hasil: [(kategori | None, [kunci kartu])].
     Tanpa kategori sama sekali -> satu kelompok tanpa judul. Produk tanpa kategori masuk 'Tanpa Kategori' di akhir.
-    Kategori yang masih kosong tidak ditampilkan."""
+    Kategori yang masih kosong disembunyikan, kecuali include_empty=True (mode geser: tetap jadi area tujuan lepas,
+    termasuk 'Tanpa Kategori')."""
     order = [k for k in (state.get("productOrder") or []) if k in CARD_KEYS]
     order += [k for k in CARD_KEYS if k not in order]
     cats = state.get("categories") or []
@@ -118,9 +119,9 @@ def group_cards(state: dict) -> list:
     out = [(ct, [k for k in order if pc.get(k) == ct["id"]]) for ct in cats]
     ids = {ct["id"] for ct in cats}
     rest = [k for k in order if pc.get(k) not in ids]
-    if rest:
+    if rest or include_empty:
         out.append(({"id": "", "name": "Tanpa Kategori"}, rest))
-    return [(ct, ks) for ct, ks in out if ks]
+    return [(ct, ks) for ct, ks in out if ks or include_empty]
 
 
 def card_realization(totals: dict, key: str) -> float:
