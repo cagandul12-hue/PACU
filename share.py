@@ -144,7 +144,8 @@ _COL = {"navy": "#062b63", "blue": "#0055b8", "green": "#14a44d", "orange": "#f5
         "gray": "#6b7280", "soft": "#f5f7fb", "line": "#dfe7f2", "ink": "#0f172a", "bar": "#e6edf7",
         "white": "#ffffff", "page": "#eef3fa"}
 SCALE = 2          # digambar 2x lalu diperkecil agar tepinya halus
-W = 1080           # lebar gambar akhir (px)
+W = 1800           # lebar gambar akhir (px): lebih lebar supaya kartu produk berjajar 3 kolom (tidak terlalu panjang ke bawah)
+NCOL = 3           # jumlah kolom kartu produk
 PAD = 36
 
 
@@ -204,26 +205,27 @@ class _Canvas:
             self.rect(x, y, max(fw, h), h, color, r=h // 2)
 
 
-def _balance(hs: list[int]) -> list[int]:
-    """Bagi kartu ke 2 kolom (0/1) supaya kolom terpanjang sependek mungkin; urutan dalam kolom tetap.
-    Sama-sama seimbang -> pilih yang paling mirip urutan selang-seling (kiri, kanan, kiri, ...)."""
+def _balance(hs: list[int], k: int = NCOL) -> list[int]:
+    """Bagi kartu ke k kolom (0..k-1) supaya kolom terpanjang sependek mungkin; urutan dalam kolom tetap.
+    Sama-sama seimbang -> pilih yang paling mirip urutan berbaris (kiri, tengah, kanan, kiri, ...)."""
     n = len(hs)
-    if n > 14:  # terlalu banyak untuk dicoba semua: ambil kolom terpendek satu per satu
-        out, tot = [], [0, 0]
+    if k ** n > 120000:  # terlalu banyak untuk dicoba semua: ambil kolom terpendek satu per satu
+        out, tot = [], [0] * k
         for h in hs:
-            j = 0 if tot[0] <= tot[1] else 1
+            j = min(range(k), key=lambda c: (tot[c], c))
             out.append(j)
             tot[j] += h
         return out
+    from itertools import product
     best, best_key = [0] * n, None
-    for mask in range(1 << n):
-        tot = [0, 0]
-        for i, h in enumerate(hs):
-            tot[(mask >> i) & 1] += h
-        alt = sum(1 for i in range(n) if ((mask >> i) & 1) != i % 2)  # selisih dari pola selang-seling
+    for combo in product(range(k), repeat=n):
+        tot = [0] * k
+        for h, c in zip(hs, combo):
+            tot[c] += h
+        alt = sum(1 for i, c in enumerate(combo) if c != i % k)  # selisih dari pola berbaris
         key = (max(tot), alt)
         if best_key is None or key < best_key:
-            best_key, best = key, [(mask >> i) & 1 for i in range(n)]
+            best_key, best = key, list(combo)
     return best
 
 
@@ -270,9 +272,9 @@ def _draw_card(cv: _Canvas, x: int, y: int, w: int, h: int, c: dict) -> None:
 
 
 def build_png(snap: dict, logo_path: str | None = None) -> bytes:
-    """Gambar dashboard (lebar 1080 px). Mengembalikan byte PNG."""
+    """Gambar dashboard (lebar 1800 px, kartu produk 3 kolom). Mengembalikan byte PNG."""
     kp = snap["kpi"]
-    colw = (W - 2 * PAD - 20) // 2
+    colw = (W - 2 * PAD - 20 * (NCOL - 1)) // NCOL
     # --- hitung tinggi lebih dulu (supaya kanvas pas) ---
     y = 170 + 20                       # header
     y += 118 + 24                      # KPI
@@ -283,7 +285,7 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
         cards_g = g["cards"]
         hs = [_card_height(c) + 16 for c in cards_g]
         assign = _balance(hs)
-        heights, placed = [0, 0], []
+        heights, placed = [0] * NCOL, []
         for c, h, j in zip(cards_g, hs, assign):
             placed.append((c, j, heights[j], h - 16))
             heights[j] += h
@@ -291,7 +293,7 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
         layout.append((g, head, placed, body))
         y += head + body + 10
     if snap["ranking"]:
-        y += 52 + 76 * len(snap["ranking"]) + 20
+        y += 52 + 76 * ((len(snap["ranking"]) + 1) // 2) + 20
     y += 70
     cv = _Canvas(y)
 
@@ -357,7 +359,7 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
     yy += 138 + 24
 
     # --- kartu produk ---
-    colx = [PAD, PAD + colw + 20]
+    colx = [PAD + i * (colw + 20) for i in range(NCOL)]
     for g, head, placed, body in layout:
         if g["name"] is not None:
             cv.rect(PAD, yy + 6, W - 2 * PAD, 46, _COL["navy"], r=14)
@@ -375,16 +377,21 @@ def build_png(snap: dict, logo_path: str | None = None) -> bytes:
     if snap["ranking"]:
         cv.text(PAD, yy, f"Top {len(snap['ranking'])} Karyawan", 26, True, _COL["navy"])
         yy += 52
+        rw = (W - 2 * PAD - 20) // 2
         for i, r in enumerate(snap["ranking"], 1):
             colr = _COL[_status(r["rate"])]
-            cv.rect(PAD, yy, W - 2 * PAD, 66, _COL["white"], r=14, outline=_COL["line"], width=2)
+            rx = PAD + ((i - 1) % 2) * (rw + 20)
+            cv.rect(rx, yy, rw, 66, _COL["white"], r=14, outline=_COL["line"], width=2)
             medal = {1: "#f9b400", 2: "#9aa5b8", 3: "#c9803f"}.get(i, _COL["blue"])
-            cv.rect(PAD + 14, yy + 14, 38, 38, medal, r=19)
-            cv.text(PAD + 33, yy + 33, str(i), 20, True, _COL["white"], "mm")
-            cv.text(PAD + 70, yy + 10, cv.fit(r["name"], 22, True, 380), 22, True, _COL["ink"])
-            cv.text(PAD + 70, yy + 38, f"{r['group']} · {_n(r['point'])}/{r['target']} poin", 15, False, _COL["gray"])
-            cv.bar(PAD + 500, yy + 26, 330, 14, r["rate"], colr)
-            cv.text(W - PAD - 18, yy + 17, core.fmt_pct(r["rate"]), 26, True, colr, "ra")
+            cv.rect(rx + 14, yy + 14, 38, 38, medal, r=19)
+            cv.text(rx + 33, yy + 33, str(i), 20, True, _COL["white"], "mm")
+            cv.text(rx + 70, yy + 10, cv.fit(r["name"], 22, True, 330), 22, True, _COL["ink"])
+            cv.text(rx + 70, yy + 38, f"{r['group']} · {_n(r['point'])}/{r['target']} poin", 15, False, _COL["gray"])
+            cv.bar(rx + 420, yy + 26, max(80, rw - 420 - 130), 14, r["rate"], colr)
+            cv.text(rx + rw - 18, yy + 17, core.fmt_pct(r["rate"]), 26, True, colr, "ra")
+            if i % 2 == 0:
+                yy += 76
+        if len(snap["ranking"]) % 2:
             yy += 76
         yy += 20
 
