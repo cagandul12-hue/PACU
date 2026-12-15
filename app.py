@@ -2011,8 +2011,16 @@ with tab_sum:
             with st.expander(label, expanded=True):
                 md(f'<div class="cards3">{"".join(product_card(k, tools=False) for k in gkeys)}</div>')
 
-    if not can_edit:
-        render_static(False)
+    if not can_edit:  # terkunci: papan yang sama dengan mode edit (tanpa tombol & tanpa geser), supaya susunannya identik
+        try:
+            cards_component.sortable_board(
+                [{"id": (cat["id"] if cat else ""), "head": group_head(cat, gk) if cat else None,
+                  "empty": "Kosong", "cards": [{"key": k, "html": product_card(k, tools=False), "span": card_span(k),
+                                                "col": (state.get("productCol") or {}).get(k)} for k in gk]}
+                 for cat, gk in groups if gk],
+                CSS + theme_css, key="cards_board_view", draggable=False)
+        except Exception:  # noqa: BLE001
+            render_static(False)
     else:
         board_key = "cards_board" + ("_low" if only_low else "")
         visible = {k for _, g in groups for k in g}
@@ -2030,7 +2038,12 @@ with tab_sum:
         except Exception:  # noqa: BLE001 - komponen gagal dimuat: tampilkan kartu biasa (tanpa drag)
             render_static(False)
     if can_edit:
-        h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
+        h1, h3, h2 = st.columns([4, 1.5, 1.3], vertical_alignment="center")
+        if h3.button("▦ Susun per baris", key="reset_cols",
+                     help="Kembalikan penempatan kolom ke urut per baris (kiri ke kanan), urutan kartu tidak diubah."):
+            state["productCol"] = {}
+            commit(state)
+            st.rerun()
         h1.caption("💡 Tekan-tahan lalu geser kartu: urutkan bebas, taruh di bawah produk lain, atau pindahkan ke "
                    "kategori lain (tersimpan untuk semua perangkat).")
         if h2.button("↺ Reset urutan", key="reset_order"):

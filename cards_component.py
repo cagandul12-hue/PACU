@@ -159,13 +159,10 @@ cursor:pointer;display:grid;place-items:center;padding:0;opacity:.8;transition:o
     // isi kartu: yang sudah punya kolom ditaruh di kolomnya; yang belum, ke kolom terpendek (seperti susunan lama)
     [].forEach.call(board.querySelectorAll('.group'), function (grp, gi) {
       var cols = colsOf(grp);
-      (groups[gi].cards || []).forEach(function (c) {
+      (groups[gi].cards || []).forEach(function (c, ci) {
         var tgt;
         if (typeof c.col === 'number') tgt = cols[c.col % N];
-        else {
-          tgt = cols[0];  // tinggi isi kolom = jumlah tinggi kartunya (tinggi kolom itu sendiri sama semua karena grid)
-          cols.forEach(function (x) { if (contentH(x) < contentH(tgt)) tgt = x; });
-        }
+        else tgt = cols[ci % N];  // belum punya kolom: urut per baris (kiri ke kanan), sama seperti tampilan terkunci
         var el = document.createElement('div');
         el.className = 'item'; el.setAttribute('data-key', c.key); el.innerHTML = c.html;
         if (el.querySelector('.prows')) el.classList.add('multi');
